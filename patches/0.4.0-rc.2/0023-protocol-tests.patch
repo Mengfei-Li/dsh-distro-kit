@@ -1,0 +1,23 @@
+From dda572576974ca3ebc84385a2cb944a16edd4e4e Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 18:47:30 +0000
+Subject: [PATCH] kit(protocol-tests): verify argv forwarding with the AppImage
+ identity
+
+
+diff --git a/apps/desktop/tests/single-instance.spec.ts b/apps/desktop/tests/single-instance.spec.ts
+index f501d4d9bc37f4db23ae786e97480d176237e0e7..1cfcf0b943cb52445ec7ccfe26bdb702abf315c7 100644
+--- a/apps/desktop/tests/single-instance.spec.ts
++++ b/apps/desktop/tests/single-instance.spec.ts
+@@ -29,7 +29,7 @@ describe('desktop single-instance ownership', () => {
+     expect(claimDesktopSingleInstance(application, focus, launch)).toBe(true)
+     expect(application.requestSingleInstanceLock).toHaveBeenCalledWith(launch)
+     secondInstance?.({}, [], '/', { ...launch, appImagePath: '/new' })
+-    expect(focus).toHaveBeenCalledWith({ ...launch, appImagePath: '/new' })
++    expect(focus).toHaveBeenCalledWith({ ...launch, appImagePath: '/new' }, [])
+     expect(focus).toHaveBeenCalledOnce()
+   })
+ })
+-- 
+2.52.0.windows.1
+

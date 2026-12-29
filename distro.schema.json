@@ -1,0 +1,332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DSH Distro Kit config",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "optional editor schema reference"
+    },
+    "$comment": {
+      "type": "string",
+      "description": "notes for the person editing this file"
+    },
+    "appId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "a reverse-DNS ID such as org.example.acme",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]*(?:\\.[a-zA-Z0-9][a-zA-Z0-9-]*)+$",
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dataName": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "a lowercase name with letters, digits, hyphens or underscores",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "x-kit-format": "folder-name"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cliName": {
+      "type": "string",
+      "description": "a lowercase name with letters, digits, hyphens or underscores",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "x-kit-format": "folder-name"
+    },
+    "productName": {
+      "type": "string",
+      "description": "a name safe for Windows filenames",
+      "x-kit-format": "windows-name",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "displayName": {
+      "type": "string",
+      "description": "a name safe for Windows filenames",
+      "x-kit-format": "windows-name",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "productVersion": {
+      "type": "string",
+      "description": "Publisher version with three numeric components from 0 to 65535",
+      "pattern": "^(?:0|[1-9][0-9]{0,4})(?:\\.(?:0|[1-9][0-9]{0,4})){2}$"
+    },
+    "shortcutName": {
+      "type": "string",
+      "description": "Windows shortcut and installed-app list name",
+      "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N} ._-]*$",
+      "x-kit-format": "windows-name",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "importFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "module"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Absolute source path, including paths beginning with a supported environment variable",
+          "pattern": "^(?:[a-zA-Z]:[\\\\/]|[\\\\/]{2}|/|\\$\\{(?:LOCALAPPDATA|APPDATA|HOME|USERPROFILE)\\}(?:[\\\\/]|$))"
+        },
+        "module": {
+          "type": "string",
+          "description": "Self-contained ES module bundled with the desktop app",
+          "pattern": "\\.mjs$",
+          "x-kit-format": "relative-path"
+        },
+        "options": { "type": "object" }
+      }
+    },
+    "companyName": {
+      "type": "string",
+      "description": "a name safe for Windows filenames",
+      "x-kit-format": "windows-name",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "protocolScheme": {
+      "type": "string",
+      "description": "a lowercase custom URL scheme without reserved names",
+      "pattern": "^[a-z][a-z0-9+.-]*$",
+      "x-kit-format": "protocol-scheme",
+      "maxLength": 64
+    },
+    "artifactPrefix": {
+      "$ref": "#/$defs/token"
+    },
+    "assetDir": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/path"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "copyrightLine": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "copyright text",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "modelRequestIdentity": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "product": {
+              "$ref": "#/$defs/token"
+            },
+            "url": {
+              "$ref": "#/$defs/url"
+            }
+          },
+          "required": [
+            "product",
+            "url"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "welcomeGate": {
+      "type": "string",
+      "enum": [
+        "official",
+        "none"
+      ]
+    },
+    "disableOfficialReporting": {
+      "type": "boolean"
+    },
+    "disabledEntries": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "description": "Profile entry ID",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+      }
+    },
+    "updateFeed": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "off",
+            "official"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "description": "an HTTPS base URL without credentials, query, or fragment",
+              "x-kit-format": "https-feed"
+            },
+            "channel": {
+              "type": "string",
+              "enum": [
+                "stable",
+                "nightly"
+              ]
+            }
+          },
+          "required": [
+            "baseUrl",
+            "channel"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mandatoryUpdatePolicy": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "off",
+            "official"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "origin": {
+              "$ref": "#/$defs/origin"
+            },
+            "allowedPageOrigins": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/origin"
+              }
+            }
+          },
+          "required": [
+            "origin"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unsignedLabel": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "visible unsigned suffix, or empty"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "preinstalledBundles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "an npm package name",
+            "pattern": "^(?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$"
+          },
+          "tarballs": {
+            "$ref": "#/$defs/path"
+          }
+        },
+        "required": [
+          "name",
+          "tarballs"
+        ]
+      }
+    },
+    "brand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logo": {
+          "$ref": "#/$defs/logo"
+        },
+        "logoDark": {
+          "$ref": "#/$defs/logo"
+        },
+        "name": {
+          "type": "string",
+          "description": "Web brand name",
+          "minLength": 1
+        },
+        "slogan": {
+          "type": "string",
+          "description": "Web subtitle",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "logo"
+      ]
+    }
+  },
+  "$defs": {
+    "token": {
+      "type": "string",
+      "description": "a lowercase name with letters, digits, hyphens or underscores",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "path": {
+      "type": "string",
+      "description": "a path relative to distro.json",
+      "x-kit-format": "relative-path",
+      "minLength": 1
+    },
+    "url": {
+      "type": "string",
+      "description": "an HTTPS URL without credentials",
+      "x-kit-format": "https-url",
+      "minLength": 1
+    },
+    "origin": {
+      "type": "string",
+      "description": "an HTTPS origin without credentials, path, query, or fragment",
+      "x-kit-format": "https-origin"
+    },
+    "logo": {
+      "type": "string",
+      "description": "a relative PNG, WebP, JPEG or SVG path",
+      "x-kit-format": "logo-path",
+      "minLength": 1
+    }
+  }
+}

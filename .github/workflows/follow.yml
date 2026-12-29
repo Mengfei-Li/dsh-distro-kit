@@ -1,0 +1,29 @@
+name: Check for a newer DSH desktop tag
+on:
+  schedule:
+    - cron: '23 2 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: watch-upstream-tags
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(node kit.mjs latest)
+          if [[ -n "$tag" ]]; then
+            printf 'New upstream tag %s. Review with: node kit.mjs follow --to %s --apply-only\n' "$tag" "$tag"
+          else
+            printf 'No upstream tag newer than the pin.\n'
+          fi

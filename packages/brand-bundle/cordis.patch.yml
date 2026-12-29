@@ -1,0 +1,3 @@
+- insert:
+    - id: distro-brand
+      name: '@dsh-distro-kit/brand-bundle'

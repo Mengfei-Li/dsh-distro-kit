@@ -1,0 +1,213 @@
+From a9d9c08cc003a2f4bb3539b39d5e6efa11a350c5 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 03:28:03 +0000
+Subject: [PATCH] kit(official-reporting): apply a checked distribution
+ reporting overlay
+
+Validate each ID and package against the shipped base and Web bundle sources before staging a disable patch. The Desktop Host and packaged CLI apply it above user and CLI layers, including reloads. Unconfigured packages carry no overlay.
+
+diff --git a/apps/cli/src/bin.ts b/apps/cli/src/bin.ts
+index 614355f7ae436727f857899bb08bae2e23a65c87..7ce46fb2db9241259cef328ee7b2a9c584167361 100644
+--- a/apps/cli/src/bin.ts
++++ b/apps/cli/src/bin.ts
+@@ -16,6 +16,8 @@ import type { RunProfileOptions } from './profile-boot.ts'
+ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
+   /** Permit plugin commands for Desktop's existing profile; reserved for its installed carrier. */
+   manageDesktopProfile?: boolean
++  /** Installation patches applied above the user's command-line overlays. */
++  finalPatchFiles?: readonly string[]
+ }
+ 
+ /**
+@@ -25,7 +27,7 @@ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
+  */
+ export async function runCli(options: RunCliOptions = {}): Promise<void> {
+   const version = getDshRuntimeVersion()
+-  const { manageDesktopProfile, ...profileOptions } = options
++  const { manageDesktopProfile, finalPatchFiles = [], ...profileOptions } = options
+   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
+ 
+   switch (invocation.mode) {
+@@ -39,7 +41,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
+           environment: loadLayeredEnv('dsh'),
+           profile: invocation.profile,
+           fromDefaultProfile: invocation.fromDefaultProfile,
+-          patchFiles: invocation.patches,
++          patchFiles: [...invocation.patches, ...finalPatchFiles],
+           args: invocation.args,
+           ...profileOptions,
+         })
+diff --git a/apps/desktop-host/src/cli.ts b/apps/desktop-host/src/cli.ts
+index 48ef0f9ff8da02547d11144dd7c09a465bc706f3..ff29601d47aeac54f2bdc79f5ba9723a677edfed 100644
+--- a/apps/desktop-host/src/cli.ts
++++ b/apps/desktop-host/src/cli.ts
+@@ -1,7 +1,7 @@
+ /** Public dsh commands using the immutable runtime carried by the Desktop installation. */
+ 
+ import { basename, delimiter, dirname, join, resolve } from 'node:path'
+-import { readFileSync } from 'node:fs'
++import { existsSync, readFileSync } from 'node:fs'
+ import { homedir } from 'node:os'
+ import { runCli } from '@deepseek-ai/dsh/lib/bin.js'
+ 
+@@ -18,11 +18,13 @@ export function runtimeArchivePath(runtimeDir: string): string | undefined {
+ /**
+  * Run the ordinary CLI with Desktop's bundled package manager and reserved-profile plugin access.
+  * @param supportDir - Physical Desktop runtime directory containing the primary-runtime payload and Node launchers.
++ * @param reportingPatch - Immutable distribution layer, when configured.
+  * @returns Completion of the selected CLI command; profile plugins own their process lifetime.
+  */
+-export async function runDesktopCli(supportDir: string): Promise<void> {
++export async function runDesktopCli(supportDir: string, reportingPatch?: string): Promise<void> {
+   await runCli({
+     manageDesktopProfile: true,
++    ...(reportingPatch === undefined ? {} : { finalPatchFiles: [reportingPatch] }),
+     packageManager: {
+       command: process.execPath,
+       args: ['--expose-internals', join(supportDir, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')],
+@@ -46,5 +48,6 @@ if (import.meta.main) {
+     const { dshDesktopDataName } = JSON.parse(readFileSync(join(archive, 'package.json'), 'utf8'))
+     if (typeof dshDesktopDataName === 'string' && !process.env.DSH_HOME?.trim()) process.env.DSH_HOME = join(homedir(), `.${dshDesktopDataName}`)
+   }
+-  await runDesktopCli(join(dirname(archive ?? runtimeDir), 'runtime'))
++  const reportingPatch = join(runtimeDir, 'distro-reporting.patch.yml')
++  await runDesktopCli(join(dirname(archive ?? runtimeDir), 'runtime'), existsSync(reportingPatch) ? reportingPatch : undefined)
+ }
+diff --git a/apps/desktop-host/src/index.ts b/apps/desktop-host/src/index.ts
+index e38d10c84a0e01672371b20ed9d50c6990a06208..c5cc93f05cf78baea5501b7f9556a3491dd943a9 100644
+--- a/apps/desktop-host/src/index.ts
++++ b/apps/desktop-host/src/index.ts
+@@ -2,6 +2,7 @@
+ 
+ import { delimiter, isAbsolute, join } from 'node:path'
+ import { parseArgs } from 'node:util'
++import { existsSync } from 'node:fs'
+ import { randomUUID } from 'node:crypto'
+ import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
+ import { formatFatalDiagnostic, formatFatalMessage } from './fatal-diagnostic.ts'
+@@ -54,12 +55,13 @@ async function main(): Promise<void> {
+   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
+   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
++  const reportingPatch = join(runtimeDir, 'distro-reporting.patch.yml')
+   reportSkippedBundles('dsh', profile)
+   const application = runProfile({
+     environment: loadLayeredEnv('dsh'),
+     profile: 'desktop',
+     resolvedProfile: { profile, installAnchor },
+-    patchFiles: [],
++    patchFiles: existsSync(reportingPatch) ? [reportingPatch] : [],
+     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
+     ...(pnpm === undefined ? {} : {
+       packageManager: {
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 2b04d62500e39478b3622a26ab7f8002ef9c7a93..d550e7fe39133d236ccb3c35d609d110c9847bb4 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -73,6 +73,7 @@ const validators = {
+     })
+     return true
+   },
++  disabledEntries: value => Array.isArray(value) && value.every(matches(token)),
+   welcomeGate: value => value === 'official' || value === 'none',
+   disableOfficialReporting: value => typeof value === 'boolean',
+   updateFeed(value, key) {
+@@ -146,7 +147,9 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
+   if (config.copyrightLine != null) environment.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE = config.copyrightLine
+   if (config.modelRequestIdentity != null) environment.DSH_DESKTOP_DISTRO_MODEL_REQUEST_IDENTITY = JSON.stringify(config.modelRequestIdentity)
++  if (config.disabledEntries?.length) environment.DSH_DESKTOP_DISTRO_DISABLED_ENTRIES = JSON.stringify(config.disabledEntries)
+   if (config.welcomeGate === 'none') environment.DSH_DESKTOP_DISTRO_WELCOME_GATE = 'none'
++  if (config.disableOfficialReporting === true) environment.DSH_DESKTOP_DISTRO_DISABLE_REPORTING = '1'
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/official-reporting-patch.ts b/apps/desktop/scripts/official-reporting-patch.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..594a2648e39fb47bfdbfcd780ad85ddcb8748a66
+--- /dev/null
++++ b/apps/desktop/scripts/official-reporting-patch.ts
+@@ -0,0 +1,48 @@
++import { readFileSync } from 'node:fs'
++import { join } from 'node:path'
++import yaml from 'js-yaml'
++
++const reporting = {
++  base: {
++    'session-log-deepseek': 'dsh-session-log-deepseek',
++    'session-telemetry-otel': 'dsh-session-telemetry-otel',
++    'plugin-package-inventory-deepseek': 'dsh-plugin-package-inventory-deepseek',
++    'command-feedback': 'dsh-command-feedback',
++  },
++  'web-app': {
++    'desktop-product-telemetry': 'dsh-host-product-telemetry-otel',
++    'product-analytics': 'dsh-client-product-analytics',
++    'message-feedback': 'dsh-message-feedback',
++    'ui-message-feedback': 'dsh-client-ui-message-feedback',
++    'ui-settings-session-log': 'dsh-client-ui-settings-session-log',
++  },
++}
++
++/** Check the official bundle rows and serialize their final disable layer. */
++export function officialReportingPatch(repository: string, disableReporting = true, disabledEntries: string[] = []): string {
++  // Parse upstream expressions as data. Only declared row IDs and package names are inspected.
++  const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar' }))
++  const ids = new Set<string>()
++  const disabled = new Set<string>()
++  for (const [bundle, expected] of Object.entries(reporting)) {
++    const file = join(repository, 'packages', 'bundle', bundle, 'cordis.patch.yml')
++    const layers = yaml.load(readFileSync(file, 'utf8'), { schema }) as Array<{
++      insert?: Array<{ id?: string; name?: string }>
++    }>
++    const rows = layers.flatMap(layer => layer.insert ?? [])
++    for (const row of rows) if (row.id !== undefined) ids.add(row.id)
++    if (!disableReporting) continue
++    for (const [id, name] of Object.entries(expected)) {
++      const pkg = `@deepseek-ai/${name}`
++      if (!rows.some(row => row.id === id && row.name === pkg)) {
++        throw new Error(`desktop distro: disableOfficialReporting requires ${id} (${pkg}) in ${file}`)
++      }
++      disabled.add(id)
++    }
++  }
++  for (const id of disabledEntries) {
++    if (!ids.has(id)) throw new Error(`desktop distro: disabledEntries requires official base or web-app row ${id}`)
++    disabled.add(id)
++  }
++  return yaml.dump([...disabled].map(id => ({ id, disabled: true })))
++}
+diff --git a/apps/desktop/scripts/prepare-dsh.ts b/apps/desktop/scripts/prepare-dsh.ts
+index 612713e5bc9dd0940831f0e42b5309ba7e013f4d..5b0e5bcd9fbb5ff17a5ccee28b8bfec1515ca08a 100644
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -24,6 +24,7 @@ import { smokePrimaryRuntime } from './prepare-primary-runtime.ts'
+ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
+ import { prepareRuntimeManifests } from './prepare-runtime-manifests.ts'
+ import { prepareRuntimePatches, verifyRuntimePatches } from './prepare-runtime-patches.ts'
++import { officialReportingPatch } from './official-reporting-patch.ts'
+ import { writeDesktopRuntime, writeDesktopRuntimeAsync, verifyDesktopRuntime } from '../src/runtime-tree.ts'
+ import {
+   resolveDesktopAppId,
+@@ -128,6 +129,11 @@ function runPnpm(args: readonly string[]): Promise<void> {
+ 
+ async function main(): Promise<void> {
+   try {
++    const disableReporting = process.env.DSH_DESKTOP_DISTRO_DISABLE_REPORTING === '1'
++    const disabledEntries = process.env.DSH_DESKTOP_DISTRO_DISABLED_ENTRIES
++    const reportingPatch = disableReporting || disabledEntries !== undefined
++      ? officialReportingPatch(resolve(APP_ROOT, '../..'), disableReporting, JSON.parse(disabledEntries ?? '[]'))
++      : undefined
+     console.log(`desktop runtime: pnpm store ${STORE_ROOT}`)
+     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:reset', async () => {
+       rmSync(DSH_OUTPUT_ROOT, { recursive: true, force: true })
+@@ -157,6 +163,7 @@ async function main(): Promise<void> {
+     const officeManifest = JSON.parse(readFileSync(join(modules, '@deepseek-ai/libreoffice-kit/package.json'), 'utf8'))
+     const officeEngine = selectOfficeEngine(officeManifest, target)
+     mkdirSync(DSH_OUTPUT_ROOT, { recursive: true })
++    if (reportingPatch !== undefined) writeFileSync(join(DSH_OUTPUT_ROOT, 'distro-reporting.patch.yml'), reportingPatch)
+     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:materialize-modules', async () => {
+       cpSync(modules, join(DSH_OUTPUT_ROOT, 'node_modules'), {
+         recursive: true, dereference: true,
+-- 
+2.52.0.windows.1
+

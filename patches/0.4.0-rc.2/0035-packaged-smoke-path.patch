@@ -1,0 +1,43 @@
+From 243c1e028e86f25d211f07a34b72af1fadaf5054 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 21:13:17 +0000
+Subject: [PATCH] kit(packaged-smoke-path): exercise ConPTY from a short
+ Windows alias
+
+
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index b0934d4d7c0c9930bf2abc301f5dab7442b7dd6f..ae2ca8766ac0a11a13c7a00ad90ef18499229d35 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -1,5 +1,7 @@
+ /** Validate the assembled application, including native Office conversion outside ASAR. */
+-import { dirname, join } from 'node:path'
++import { mkdtemp, rm, symlink } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { basename, dirname, join } from 'node:path'
+ import { parseArgs } from 'node:util'
+ import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths, unpackedDesktopPaths } from './desktop-build-paths.mjs'
+ import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
+@@ -18,4 +20,18 @@ const { executable, resources } = unpackedDesktopPaths(artifacts, target, produc
+ const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
+   resolveDesktopPackageTarget(target))
+ if (windows && !values.unsigned) await verifyWindowsCode(dirname(executable))
+-await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)
++if (windows && join(resources, 'app.asar.unpacked/dsh/node_modules/node-pty/third_party').length >= 220) {
++  // ConPTY loads its dependencies via native Win32 paths, including from the temporary packaging tree.
++  const temporary = await mkdtemp(join(tmpdir(), 'dsh-smoke-'))
++  const alias = join(temporary, 'app')
++  try {
++    await symlink(dirname(executable), alias, 'junction')
++    const shortResources = join(alias, 'resources')
++    await smokePreparedRuntime(join(shortResources, 'app.asar', 'dsh'), join(alias, basename(executable)),
++      join(shortResources, 'runtime'), descriptor)
++  } finally {
++    await rm(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
++  }
++} else {
++  await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)
++}
+-- 
+2.52.0.windows.1
+

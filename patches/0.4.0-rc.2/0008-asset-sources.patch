@@ -1,0 +1,93 @@
+From b9728466d7ab04b36f3f1e6fa24ffd7e93089c4f Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:31:11 +0000
+Subject: [PATCH] kit(asset-sources): package the selected distribution assets
+
+Resolve the validated asset directory at the packaging entry. The builder and Windows installer preparation retain the upstream paths, resource names, and BMP conversion when no directory is configured.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index f689d91c085db48184eaa55da0010f97baed959e..cd2ed052cf3bf6f36ed25f5c44ea94b2925f8d65 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -140,6 +140,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+   if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
++  if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 2fb503fd89dda2b7af75892652dc09108b4e9224..6d54c4288c2bbc3a15205d5c9e9d639fc3aa0f5b 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -59,6 +59,10 @@ export function createElectronBuilderConfig(
+   const productName = env.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+   const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
+   const protocolScheme = env.DSH_DESKTOP_DISTRO_PROTOCOL
++  const assetDir = env.DSH_DESKTOP_DISTRO_ASSET_DIR
++  const resourceAsset = name => assetDir === undefined
++    ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
++    : join(assetDir, 'resources', name)
+   const distroMetadata = {
+     ...(protocolScheme === undefined ? {} : { dshDesktopProtocolScheme: protocolScheme }),
+     ...(displayName === 'DeepSeek Harness' ? {} : { dshDesktopDisplayName: displayName }),
+@@ -151,6 +155,7 @@ export function createElectronBuilderConfig(
+       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
+         '-OutputDirectory', join(buildPaths.root, 'installer-ui'),
++        ...(assetDir === undefined ? [] : ['-AssetDirectory', join(assetDir, 'installer', 'assets')]),
+         ...(installerDisplayName === undefined ? [] : ['-DisplayName', installerDisplayName])], {
+         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
+       })
+@@ -186,12 +191,12 @@ export function createElectronBuilderConfig(
+     asarUnpack: unpack,
+     extraResources: [
+       { from: buildPaths.runtime, to: 'runtime' },
+-      { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
++      { from: resourceAsset('icon-windows.png'), to: 'icon.png' },
+       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
+-      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
++      ...(packagesWindows ? [{ from: resourceAsset('tray-windows.ico'), to: 'tray.ico' }] : []),
+     ],
+     mac: {
+-      icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
++      icon: resourceAsset('icon-macos.png'),
+       category: 'public.app-category.developer-tools',
+       // macOS matches the application locale against this bundle, not Electron Framework resources.
+       extendInfo: {
+@@ -271,7 +276,7 @@ export function createElectronBuilderConfig(
+       )
+     },
+     win: {
+-      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
++      icon: resourceAsset('icon-windows.png'),
+       forceCodeSigning: !unsigned,
+       signtoolOptions: {
+         sign: windowsSigner,
+diff --git a/apps/desktop/scripts/prepare-windows-installer.ps1 b/apps/desktop/scripts/prepare-windows-installer.ps1
+index 97a60bec0b9995cfc6d4dce532aefe1fa30f0f4d..e715200fd5b99b658372274803bb04b839313cdc 100644
+--- a/apps/desktop/scripts/prepare-windows-installer.ps1
++++ b/apps/desktop/scripts/prepare-windows-installer.ps1
+@@ -1,6 +1,6 @@
+ ﻿<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
+ [CmdletBinding()]
+-param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly, [string]$DisplayName)
++param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly, [string]$DisplayName, [string]$AssetDirectory)
+ $ErrorActionPreference = 'Stop'
+ $installerRoot = Join-Path $PSScriptRoot '../installer'
+ $output = [IO.Path]::GetFullPath($OutputDirectory)
+@@ -74,8 +74,9 @@ if ($TestProgress -or $CompileProgressOnly) {
+     }
+ }
+ Add-Type -AssemblyName System.Drawing
++if (-not $AssetDirectory) { $AssetDirectory = Join-Path $installerRoot 'assets' }
+ foreach ($asset in @('brand', 'brand-2x', 'brand-dark', 'brand-dark-2x', 'uninstaller-sidebar')) {
+-    $image = [Drawing.Image]::FromFile((Join-Path $installerRoot "assets/$asset.png"))
++    $image = [Drawing.Image]::FromFile((Join-Path $AssetDirectory "$asset.png"))
+     try {
+         $bitmap = [Drawing.Bitmap]::new($image.Width, $image.Height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+         try {
+-- 
+2.52.0.windows.1
+

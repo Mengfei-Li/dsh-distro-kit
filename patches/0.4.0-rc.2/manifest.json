@@ -1,0 +1,618 @@
+{
+  "upstream_tag": "dsh-v0.4.0-rc.2",
+  "upstream_commit": "29eacede0b60be1d4943f53ab40854d55a207ffd",
+  "patches": [
+    {
+      "order": 1,
+      "id": "app-id",
+      "file": "0001-app-id.patch",
+      "sha": "0a30de5f7b4f2a22d34a1f6efa4fbec663dcd5ce",
+      "files_changed": 2,
+      "insertions": 141,
+      "deletions": 4,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/desktop-package-environment.mjs"
+      ],
+      "remove_when": "官方提供覆盖全部打包预设的声明式发行输入后，删除 JSON 到预设的适配。"
+    },
+    {
+      "order": 2,
+      "id": "data-home-and-lock",
+      "file": "0002-data-home-and-lock.patch",
+      "sha": "dce9796af46e0b543231a1970d48da7d81d8e578",
+      "files_changed": 6,
+      "insertions": 39,
+      "deletions": 4,
+      "touches": [
+        "apps/desktop-host/src/cli.ts",
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/windows-directory-installer.mjs",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "官方发行配置可同时声明 Electron/Host/CLI 的独立根并以这些根隔离进程锁和卸载归属后删除。"
+    },
+    {
+      "order": 3,
+      "id": "cli-launcher",
+      "file": "0003-cli-launcher.patch",
+      "sha": "1d11d2650d1036ca69cf23a4b039a7694e747d3f",
+      "files_changed": 11,
+      "insertions": 79,
+      "deletions": 36,
+      "touches": [
+        "apps/desktop/scripts/command-path.ps1",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/prepare-cli.ts",
+        "apps/desktop/scripts/prepare-runtime.ts",
+        "apps/desktop/src/command-installation.ts",
+        "apps/desktop/src/command-management.ts",
+        "apps/desktop/src/command-manager-entry.ts",
+        "apps/desktop/src/locale.ts",
+        "apps/desktop/src/main.ts",
+        "apps/desktop/tests/cli-launcher.spec.ts"
+      ],
+      "remove_when": "官方允许桌面发行配置同时决定公开命令名、宿主可执行文件及命令注册归属后删除。"
+    },
+    {
+      "order": 4,
+      "id": "product-name",
+      "file": "0004-product-name.patch",
+      "sha": "a3e8bd1543690a70f88b8d0a82e300001dac9c8e",
+      "files_changed": 14,
+      "insertions": 94,
+      "deletions": 42,
+      "touches": [
+        "apps/desktop/scripts/desktop-build-paths.d.mts",
+        "apps/desktop/scripts/desktop-build-paths.mjs",
+        "apps/desktop/scripts/desktop-distro-config.d.mts",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/package-macos.ts",
+        "apps/desktop/scripts/package-target.ts",
+        "apps/desktop/scripts/prepare-cli.ts",
+        "apps/desktop/scripts/prepare-runtime.ts",
+        "apps/desktop/scripts/smoke-packaged-runtime.ts",
+        "apps/desktop/src/locale.ts",
+        "apps/desktop/src/main.ts",
+        "apps/desktop/tests/cli-launcher.spec.ts",
+        "scripts/client-build-environment.ts"
+      ],
+      "remove_when": "官方提供原生壳与客户端共用的可覆盖产品名及原生语言字典插值后删除。"
+    },
+    {
+      "order": 5,
+      "id": "protocol-scheme",
+      "file": "0005-protocol-scheme.patch",
+      "sha": "448de3519ce54d6e7609fa4d2176379769c9279d",
+      "files_changed": 5,
+      "insertions": 47,
+      "deletions": 8,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/main.ts",
+        "apps/desktop/src/single-instance.ts",
+        "apps/desktop/tests/main-startup.spec.ts"
+      ],
+      "remove_when": "官方允许同一发行输入控制系统注册及所有深链解析后删除。"
+    },
+    {
+      "order": 6,
+      "id": "artifact-name",
+      "file": "0006-artifact-name.patch",
+      "sha": "65fd63d80dfa5f178c941c3dca47fbf67567af46",
+      "files_changed": 5,
+      "insertions": 16,
+      "deletions": 5,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.d.mts",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/package-macos.ts",
+        "apps/desktop/scripts/package-target.ts"
+      ],
+      "remove_when": "官方的安装包命名模板覆盖所有平台且生成、定位、更新元数据共用后删除。"
+    },
+    {
+      "order": 7,
+      "id": "installer-copy",
+      "file": "0007-installer-copy.patch",
+      "sha": "6eb11a57cd3b1bdd9b0415ad56ef1757f34920cd",
+      "files_changed": 8,
+      "insertions": 27,
+      "deletions": 10,
+      "touches": [
+        "apps/desktop/installer/display-name.h",
+        "apps/desktop/installer/extract-report.h",
+        "apps/desktop/installer/restart-banner.h",
+        "apps/desktop/installer/restart-status.h",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/installer-locales.d.mts",
+        "apps/desktop/scripts/installer-locales.mjs",
+        "apps/desktop/scripts/prepare-windows-installer.ps1"
+      ],
+      "remove_when": "官方 Windows 安装器的 NSIS 文案及原生助手均从同一个产品名输入取值后删除。"
+    },
+    {
+      "order": 8,
+      "id": "asset-sources",
+      "file": "0008-asset-sources.patch",
+      "sha": "b9728466d7ab04b36f3f1e6fa24ffd7e93089c4f",
+      "files_changed": 3,
+      "insertions": 13,
+      "deletions": 6,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/prepare-windows-installer.ps1"
+      ],
+      "remove_when": "官方支持产品资源目录与清单，覆盖壳和原生安装器各源图后删除。"
+    },
+    {
+      "order": 9,
+      "id": "copyright-line",
+      "file": "0009-copyright-line.patch",
+      "sha": "05eebb980d7bba2d93d8f545171274c3f2adb677",
+      "files_changed": 3,
+      "insertions": 9,
+      "deletions": 3,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "官方同一配置字段可覆盖产物版权行及桌面关于页后删除。"
+    },
+    {
+      "order": 10,
+      "id": "model-attribution",
+      "file": "0010-model-attribution.patch",
+      "sha": "f6f50c30a110e21063665abced59b9e604c0bcd5",
+      "files_changed": 5,
+      "insertions": 24,
+      "deletions": 7,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/prepare-dsh.ts",
+        "apps/desktop/scripts/smoke-runtime.ts",
+        "packages/llm/llm/README.md",
+        "packages/llm/llm/src/attribution.ts"
+      ],
+      "remove_when": "官方桌面端能向所有模型适配器注入完整 AppIdentity 后删除。"
+    },
+    {
+      "order": 11,
+      "id": "welcome-gate",
+      "file": "0011-welcome-gate.patch",
+      "sha": "6edaa7bfc921bf2147bbf1cbc2aa673345998397",
+      "files_changed": 4,
+      "insertions": 29,
+      "deletions": 15,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/main.ts",
+        "apps/desktop/src/welcome-backend.ts"
+      ],
+      "remove_when": "官方允许桌面发行切换欢迎门槛且覆盖首次启动、退出与过期后删除。"
+    },
+    {
+      "order": 12,
+      "id": "official-reporting",
+      "file": "0012-official-reporting.patch",
+      "sha": "a9d9c08cc003a2f4bb3539b39d5e6efa11a350c5",
+      "files_changed": 6,
+      "insertions": 71,
+      "deletions": 6,
+      "touches": [
+        "apps/cli/src/bin.ts",
+        "apps/desktop-host/src/cli.ts",
+        "apps/desktop-host/src/index.ts",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/official-reporting-patch.ts",
+        "apps/desktop/scripts/prepare-dsh.ts"
+      ],
+      "remove_when": "官方提供适用于成品 Host 及桌面 CLI、最终优先级足够的等价禁用清单后删除。"
+    },
+    {
+      "order": 13,
+      "id": "update-feed",
+      "file": "0013-update-feed.patch",
+      "sha": "28752b55e7d47cb7951bdcc2cbcd28487d81a852",
+      "files_changed": 7,
+      "insertions": 50,
+      "deletions": 11,
+      "touches": [
+        "apps/desktop-publisher/src/desktop-auto-update-environment.d.mts",
+        "apps/desktop-publisher/src/desktop-auto-update-environment.mjs",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/desktop-package-environment.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/package-macos.ts",
+        "apps/desktop/scripts/package-target.ts"
+      ],
+      "remove_when": "官方允许通用 HTTPS 源及关闭模式，并让各平台有一致的打包、预检及运行期语义后删除。"
+    },
+    {
+      "order": 14,
+      "id": "mandatory-update-policy",
+      "file": "0014-mandatory-update-policy.patch",
+      "sha": "31a0d8736d6b376d9cb4e8732d4fb0f7e595713e",
+      "files_changed": 5,
+      "insertions": 30,
+      "deletions": 6,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/desktop-package-environment.mjs",
+        "apps/desktop/scripts/desktop-policy-environment.d.mts",
+        "apps/desktop/scripts/desktop-policy-environment.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs"
+      ],
+      "remove_when": "官方桌面打包支持每个发行明确关闭强制更新或配置独立服务，且运行时无需额外开关后删除。"
+    },
+    {
+      "order": 15,
+      "id": "unsigned-label",
+      "file": "0015-unsigned-label.patch",
+      "sha": "ffe81bd7dafd39dcc5df9a1e7b943505311937d3",
+      "files_changed": 5,
+      "insertions": 16,
+      "deletions": 8,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/pack-local-packages.ts",
+        "packages/client/ui-sidebar/src/client/SidebarRoot.tsx",
+        "scripts/build.ts",
+        "scripts/client-build-environment.ts"
+      ],
+      "remove_when": "官方本地客户端构建配置能一次覆盖 HTML、运行态标题和侧栏回退标签后删除。"
+    },
+    {
+      "order": 16,
+      "id": "preinstalled-bundles",
+      "file": "0016-preinstalled-bundles.patch",
+      "sha": "6d530263cf70ebfa88b616490ca2241c39ed0c3d",
+      "files_changed": 5,
+      "insertions": 77,
+      "deletions": 9,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/prepare-dsh.ts",
+        "apps/desktop/scripts/prepare-package-set.ts",
+        "apps/desktop/scripts/smoke-runtime.ts",
+        "apps/desktop/src/project-manager.ts"
+      ],
+      "remove_when": "官方 Desktop package-set 和初始 Profile 均可声明本地外部 bundle 无需源改后删除。"
+    },
+    {
+      "order": 17,
+      "id": "company-name",
+      "file": "0017-company-name.patch",
+      "sha": "4c82bd2aed70ccec116c8d50444d2cdd196306ed",
+      "files_changed": 2,
+      "insertions": 6,
+      "deletions": 0,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs"
+      ],
+      "remove_when": "官方发行配置支持公司名及安装器发布者后删除。"
+    },
+    {
+      "order": 18,
+      "id": "compatibility",
+      "file": "0018-compatibility.patch",
+      "sha": "3bcb63105a8d0d81e5c7578f0a493e3baf887bc5",
+      "files_changed": 2,
+      "insertions": 1,
+      "deletions": 3,
+      "touches": [
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 19,
+      "id": "presentation",
+      "file": "0019-presentation.patch",
+      "sha": "230f00b8f61edd1fde6eda0978983e228088e34c",
+      "files_changed": 7,
+      "insertions": 25,
+      "deletions": 6,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/main.ts",
+        "packages/api/workspace-controller/src/default-directory.ts",
+        "packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx",
+        "packages/client/web/src/boot-page.ts",
+        "scripts/client-build-environment.ts"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 20,
+      "id": "company-metadata",
+      "file": "0020-company-metadata.patch",
+      "sha": "7ae0ebdf969192e0cb0408f612f8de9714793bab",
+      "files_changed": 1,
+      "insertions": 1,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/electron-builder-config.mjs"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 21,
+      "id": "official-network",
+      "file": "0021-official-network.patch",
+      "sha": "2ef9d448b8273750e567c06bb4784818b42fd574",
+      "files_changed": 1,
+      "insertions": 17,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/official-reporting-patch.ts"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 22,
+      "id": "desktop-bundles",
+      "file": "0022-desktop-bundles.patch",
+      "sha": "852133c104548f0a4d840d245781daf99e6be6aa",
+      "files_changed": 2,
+      "insertions": 3,
+      "deletions": 3,
+      "touches": [
+        "apps/desktop/scripts/prepare-dsh.ts",
+        "apps/desktop/src/project-manager.ts"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 23,
+      "id": "protocol-tests",
+      "file": "0023-protocol-tests.patch",
+      "sha": "dda572576974ca3ebc84385a2cb944a16edd4e4e",
+      "files_changed": 1,
+      "insertions": 1,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/tests/single-instance.spec.ts"
+      ],
+      "remove_when": "官方发行输入提供等效能力后删除。"
+    },
+    {
+      "order": 24,
+      "id": "product-version",
+      "file": "0024-product-version.patch",
+      "sha": "806f60e3eb39873c55b218be602abc8c90dd410d",
+      "files_changed": 6,
+      "insertions": 34,
+      "deletions": 11,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.d.mts",
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/package-target.ts",
+        "apps/desktop/src/locale.ts",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "Remove when the desktop packager supports an independent distribution version."
+    },
+    {
+      "order": 25,
+      "id": "shortcut-name",
+      "file": "0025-shortcut-name.patch",
+      "sha": "b0965d785e627fbb7689958cb7962ade4d4f2928",
+      "files_changed": 2,
+      "insertions": 4,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs"
+      ],
+      "remove_when": "Remove when upstream exposes the independent Windows label in distribution configuration."
+    },
+    {
+      "order": 26,
+      "id": "first-start-import",
+      "file": "0026-first-start-import.patch",
+      "sha": "7e84bb024c3683851f5d2e57f911de285ec99bfa",
+      "files_changed": 5,
+      "insertions": 101,
+      "deletions": 0,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/first-start-import.ts",
+        "apps/desktop/src/locale.ts",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "Remove when upstream supports a packaged first-start migration module."
+    },
+    {
+      "order": 27,
+      "id": "v0-permission-origins",
+      "file": "0027-v0-permission-origins.patch",
+      "sha": "11d035c2dbbb47b771968eb9f00bda0eac593a0e",
+      "files_changed": 5,
+      "insertions": 47,
+      "deletions": 6,
+      "touches": [
+        "packages/session/session-format-v0-to-v1/README.i18n.yaml",
+        "packages/session/session-format-v0-to-v1/README.md",
+        "packages/session/session-format-v0-to-v1/README.zh.md",
+        "packages/session/session-format-v0-to-v1/src/migration.ts",
+        "packages/session/session-format-v0-to-v1/tests/legacy.spec.ts"
+      ],
+      "remove_when": "Drop when the base includes upstream commit 59d530a."
+    },
+    {
+      "order": 28,
+      "id": "client-branding",
+      "file": "0028-client-branding.patch",
+      "sha": "b1771caed7047b499f823f0e7601edacd577c5c5",
+      "files_changed": 6,
+      "insertions": 73,
+      "deletions": 7,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-config.mjs",
+        "apps/desktop/src/locale.ts",
+        "apps/web/vite.config.ts",
+        "packages/client/distro-copy.ts",
+        "packages/client/tsdown.client.ts",
+        "scripts/client-build-environment.ts"
+      ],
+      "remove_when": "Remove when upstream exposes the bundled UI display name and embedded headline."
+    },
+    {
+      "order": 29,
+      "id": "installer-ownership",
+      "file": "0029-installer-ownership.patch",
+      "sha": "81758f067aca6f82b5cb11611f2bf2ee4b9b4b12",
+      "files_changed": 4,
+      "insertions": 43,
+      "deletions": 2,
+      "touches": [
+        "apps/desktop/installer/uninstall-report.h",
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/windows-directory-installer.mjs",
+        "apps/desktop/tests/windows-uninstall-smoke.ps1"
+      ],
+      "remove_when": "Remove when upstream defaults to keeping data and checks shortcut ownership."
+    },
+    {
+      "order": 30,
+      "id": "client-brand-copy",
+      "file": "0030-client-brand-copy.patch",
+      "sha": "98d6aabbd1c1c1013e111ed523b5cc4361caee55",
+      "files_changed": 3,
+      "insertions": 11,
+      "deletions": 6,
+      "touches": [
+        "apps/desktop/src/locale.ts",
+        "packages/client/distro-copy.ts",
+        "tsconfig.host.json"
+      ],
+      "remove_when": "Remove when the upstream distribution name also covers remaining Harness copy."
+    },
+    {
+      "order": 31,
+      "id": "client-brand-transform",
+      "file": "0031-client-brand-transform.patch",
+      "sha": "143d368e93998bb41c67d69bc2b9c056ca130e7e",
+      "files_changed": 1,
+      "insertions": 5,
+      "deletions": 3,
+      "touches": [
+        "packages/client/distro-copy.ts"
+      ],
+      "remove_when": "Remove together with the temporary client brand transform."
+    },
+    {
+      "order": 32,
+      "id": "client-brand-bundle",
+      "file": "0032-client-brand-bundle.patch",
+      "sha": "6128d5f2caca719f8ce994b77c1a436d482d55eb",
+      "files_changed": 4,
+      "insertions": 22,
+      "deletions": 16,
+      "touches": [
+        "apps/desktop/installer/uninstall-report.h",
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/windows-directory-installer.mjs",
+        "packages/client/distro-copy.ts"
+      ],
+      "remove_when": "Remove together with the temporary client brand transform."
+    },
+    {
+      "order": 33,
+      "id": "runtime-smoke-cleanup",
+      "file": "0033-runtime-smoke-cleanup.patch",
+      "sha": "436011488f0935c88f42b646b88726dca6693004",
+      "files_changed": 1,
+      "insertions": 1,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/smoke-prepared-runtime.ts"
+      ],
+      "remove_when": "Remove when the upstream native runtime smoke test retries transient Windows file locks."
+    },
+    {
+      "order": 34,
+      "id": "package-locale-copy",
+      "file": "0034-package-locale-copy.patch",
+      "sha": "5b40ac1b45ffb788ed142bb99d5aaba60dee21eb",
+      "files_changed": 2,
+      "insertions": 32,
+      "deletions": 0,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-package-copy.mjs",
+        "apps/desktop/scripts/prepare-dsh.ts"
+      ],
+      "remove_when": "Remove when the upstream package catalog supports distribution naming for built-in entries."
+    },
+    {
+      "order": 35,
+      "id": "packaged-smoke-path",
+      "file": "0035-packaged-smoke-path.patch",
+      "sha": "243c1e028e86f25d211f07a34b72af1fadaf5054",
+      "files_changed": 1,
+      "insertions": 18,
+      "deletions": 2,
+      "touches": [
+        "apps/desktop/scripts/smoke-packaged-runtime.ts"
+      ],
+      "remove_when": "Remove when the Windows native smoke test uses long-path-capable ConPTY loading."
+    },
+    {
+      "order": 36,
+      "id": "installer-registration",
+      "file": "0036-installer-registration.patch",
+      "sha": "ea96ce9bad11f096a3ff218b2314dc08b0a6b9ee",
+      "files_changed": 4,
+      "insertions": 19,
+      "deletions": 2,
+      "touches": [
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/uninstall-registration.ps1",
+        "apps/desktop/scripts/windows-directory-installer.mjs",
+        "apps/desktop/tests/windows-directory-installer.spec.ts"
+      ],
+      "remove_when": "Remove when upstream checks the shortcut target and cleans each distribution registration."
+    },
+    {
+      "order": 37,
+      "id": "packaged-smoke-copy",
+      "file": "0037-packaged-smoke-copy.patch",
+      "sha": "e1c896a5e73b1c4b08b63bd3b2356fd1da19fd86",
+      "files_changed": 1,
+      "insertions": 5,
+      "deletions": 5,
+      "touches": [
+        "apps/desktop/scripts/smoke-packaged-runtime.ts"
+      ],
+      "remove_when": "Remove when the Windows native smoke test uses long-path-capable ConPTY loading."
+    },
+    {
+      "order": 38,
+      "id": "catalog-types",
+      "file": "0038-catalog-types.patch",
+      "sha": "58e98cdc71e86e7240992b5f7329f687baf1f24f",
+      "files_changed": 1,
+      "insertions": 1,
+      "deletions": 0,
+      "touches": [
+        "apps/desktop/scripts/desktop-distro-package-copy.d.mts"
+      ],
+      "remove_when": "Remove together with the temporary package catalog branding."
+    }
+  ]
+}

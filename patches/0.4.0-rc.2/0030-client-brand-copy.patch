@@ -1,0 +1,72 @@
+From 98d6aabbd1c1c1013e111ed523b5cc4361caee55 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:24:54 +0000
+Subject: [PATCH] kit(client-brand-copy): cover native and client Harness
+ wording
+
+
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index 6d78acdb81308c9aad9fb8e137ff5f0805bd34ce..94e317f481b916379ad0a4b1cad5e45f4532a6c6 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -1822,7 +1822,8 @@ export function resolveDesktopLocale(locale: string, cliName = 'dsh', displayNam
+   const distroCopy = (messages: DesktopMessages): DesktopMessages => cliName === 'dsh' && displayName === 'DeepSeek Harness'
+     ? messages : Object.fromEntries(Object.entries(messages).map(([key, text]) => [key,
+       (key.startsWith('cliCommand') ? text.replaceAll(/\bdsh\b/gu, cliName) : text)
+-        .replaceAll('DeepSeek Harness', () => displayName),
++        .replace(/\bDeepSeek Harness\b|\b(?:DSH|Harness|HARNESS)\b(?! SDK\b)/gu,
++          match => key === 'aboutBaseVersion' || displayName === 'DeepSeek Harness' ? match : displayName),
+     ])) as DesktopMessages
+   const primary = locale.toLowerCase().split('-')[0]
+   if (primary !== undefined && Object.hasOwn(dictionaries, primary)) {
+diff --git a/packages/client/distro-copy.ts b/packages/client/distro-copy.ts
+index 3c1485d922a3c3f40119031f82394405598f18de..4439c0d35de9d85304a0e2262932e592564e2bf9 100644
+--- a/packages/client/distro-copy.ts
++++ b/packages/client/distro-copy.ts
+@@ -1,7 +1,7 @@
+ import ts from 'typescript'
+ import { Rolldown } from 'tsdown'
+ 
+-const product = /\bDeepSeek Harness\b|\bHARNESS\b|\bDSH\b(?! SDK\b)/gu
++const product = /\bDeepSeek Harness\b|\b(?:HARNESS|Harness|DSH)\b(?! SDK\b)/gu
+ const localeModule = /(?:^|\/)(?:locale|locales)(?:\/|\.)|(?:-|\.)locales?\.[jt]sx?$/u
+ 
+ /** Use the packaged name in first-party client copy while keeping module IDs and protocol values. */
+@@ -15,15 +15,18 @@ export function distroClientCopy(environment: NodeJS.ProcessEnv) {
+       handler(code: string, id: string) {
+         if (name === undefined && slogan === undefined) return
+         const file = id.replaceAll('\\', '/')
++        const cuaFirstUse = /\/computer-use\/cua\/(?:src|lib\/types)\/first-use\.[jt]s$/u.test(file)
+         if (!/\/packages\/[^/]+\/[^/]+\/(?:src|lib\/types)\//u.test(file) ||
+-          (!localeModule.test(file) && !file.endsWith('/viewer-brand.js') && !file.endsWith('/viewer-brand.tsx'))) return
+-        if (!/DeepSeek Harness|HARNESS|DSH|hero\.headline/u.test(code)) return
++          (!localeModule.test(file) && !cuaFirstUse)) return
++        if (!/Harness|HARNESS|DSH|hero\.headline/u.test(code)) return
+         const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
+         const output = new Rolldown.RolldownMagicString(code)
+         let changed = false
+         function visit(node: ts.Node) {
+-          if (ts.isStringLiteral(node) && ts.isPropertyAssignment(node.parent) && node === node.parent.initializer) {
+-            const key = node.parent.name.getText(source).replace(/^['"]|['"]$/gu, '')
++          const parent = node.parent
++          const initializer = ts.isPropertyAssignment(parent) || (cuaFirstUse && ts.isVariableDeclaration(parent))
++          if (ts.isStringLiteralLike(node) && initializer && node === parent.initializer) {
++            const key = parent.name.getText(source).replace(/^['"]|['"]$/gu, '')
+             // Runtime requirements and attribution continue identifying the actual base, SDK, and licensors.
+             if (!/copyright|licen[sc]e|^versionsBlockedDetail$/iu.test(key)) {
+               const next = key === 'hero.headline' && slogan !== undefined ? slogan
+diff --git a/tsconfig.host.json b/tsconfig.host.json
+index 702eb5be3ee8051690d6acb8afa661f1c38e8948..eba0de13ed5ebf4427edc253da3a06545716c238 100644
+--- a/tsconfig.host.json
++++ b/tsconfig.host.json
+@@ -36,6 +36,7 @@
+     "packages/experimental/inspector/scripts/**/*.ts",
+     "packages/llm/llm-pi-ai/scripts/**/*.ts",
+     "packages/client/tsdown.client.ts",
++    "packages/client/distro-copy.ts",
+     "scripts/**/*.ts",
+     "website/**/*.ts",
+     "website/.vitepress/**/*.ts"
+-- 
+2.52.0.windows.1
+

@@ -1,0 +1,193 @@
+From 0a30de5f7b4f2a22d34a1f6efa4fbec663dcd5ce Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 01:58:54 +0000
+Subject: [PATCH] kit(app-id): read distro configuration at packaging entry
+
+Validate the JSON in desktop-distro-config and apply an explicit app ID in desktop-package-environment. Without an override, existing preset values and builder behavior stay in place.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc7a18f60d0630e5d095595d2a405e01fdbb0557
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -0,0 +1,136 @@
++/** Read one distro JSON at the packaging boundary; child tools receive validated values only. */
++import { accessSync, constants, readFileSync, statSync } from 'node:fs'
++import { dirname, isAbsolute, resolve } from 'node:path'
++import { DESKTOP_APP_ID_ENV, resolveDesktopAppId } from './desktop-release-environment.mjs'
++
++const CONFIG = 'DSH_DISTRO_CONFIG'
++const PREFIX = 'DSH_DESKTOP_DISTRO_'
++const fail = (key, reason) => { throw new Error('desktop distro: ' + key + ' ' + reason) }
++const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
++const token = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u
++const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu
++const string = value => typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value)
++const matches = pattern => value => string(value) && pattern.test(value)
++const filename = value => matches(/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u)(value)
++  && !value.endsWith('.') && !reserved.test(value)
++const directoryName = value => matches(token)(value) && !reserved.test(value)
++const https = value => {
++  if (!string(value)) return false
++  try {
++    const url = new URL(value)
++    return url.protocol === 'https:' && !url.username && !url.password
++  } catch { return false }
++}
++
++const assets = [
++  'resources/icon-macos.png', 'resources/icon-windows.png', 'resources/tray-windows.ico',
++  ...['brand', 'brand-2x', 'brand-dark', 'brand-dark-2x', 'uninstaller-sidebar'].map(name => 'installer/assets/' + name + '.png'),
++]
++
++function location(key, value, root, directory = false) {
++  if (!string(value)) fail(key, 'must be a path string')
++  const path = resolve(root, value)
++  try {
++    const info = statSync(path)
++    if (!(directory ? info.isDirectory() : info.isFile())) throw new Error()
++    accessSync(path, constants.R_OK)
++  } catch { fail(key, 'must identify a readable ' + (directory ? 'directory' : 'file') + ' (' + value + ')') }
++  return path
++}
++
++function fields(key, value, validators) {
++  if (!object(value)) fail(key, 'must be an object')
++  for (const name of Object.keys(value)) {
++    if (!Object.hasOwn(validators, name)) fail(key + '.' + name, 'is unknown')
++  }
++  for (const [name, valid] of Object.entries(validators)) {
++    if (!valid(value[name])) fail(key + '.' + name, 'has an invalid value or type')
++  }
++}
++
++const validators = {
++  appId(value, key) {
++    try { return string(value) && resolveDesktopAppId({ [DESKTOP_APP_ID_ENV]: value }) === value }
++    catch { fail(key, 'must be a reverse-DNS identifier') }
++  },
++  dataName: directoryName,
++  cliName: directoryName,
++  productName: filename,
++  protocolScheme: matches(/^[a-z][a-z0-9+.-]*$/u),
++  artifactPrefix: matches(token),
++  assetDir(value, key, root) {
++    const path = location(key, value, root, true)
++    for (const file of assets) location(key, file, path)
++    return true
++  },
++  copyrightLine: string,
++  modelRequestIdentity(value, key) {
++    fields(key, value, { product: matches(token), url: https })
++    return true
++  },
++  welcomeGate: value => value === 'official' || value === 'none',
++  disableOfficialReporting: value => typeof value === 'boolean',
++  updateFeed(value, key) {
++    if (value === 'off' || value === 'official') return true
++    fields(key, value, { baseUrl: https, channel: channel => channel === 'stable' || channel === 'nightly' })
++    return true
++  },
++  mandatoryUpdatePolicy(value, key) {
++    if (value === 'off' || value === 'official') return true
++    fields(key, value, { origin: https, allowedPageOrigins: origins => origins === undefined ||
++      (Array.isArray(origins) && origins.every(https)) })
++    return true
++  },
++  unsignedLabel: value => value === '' || string(value),
++  preinstalledBundles(value, key, root) {
++    if (!Array.isArray(value)) return false
++    for (const [i, bundle] of value.entries()) {
++      const entry = key + '[' + i + ']'
++      fields(entry, bundle, {
++        name: matches(/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u),
++        tarballs: path => Boolean(location(entry + '.tarballs', path, root, true)),
++      })
++    }
++    return true
++  },
++}
++
++const nullable = new Set(['appId', 'dataName', 'assetDir', 'copyrightLine', 'modelRequestIdentity',
++  'updateFeed', 'mandatoryUpdatePolicy', 'unsignedLabel'])
++
++function readConfig(path) {
++  let source, config
++  try { source = readFileSync(path, 'utf8') } catch { fail(CONFIG, 'must identify a readable JSON file') }
++  try { config = JSON.parse(source) } catch (error) { fail(CONFIG, 'contains invalid JSON (' + error.message + ')') }
++  if (!object(config)) fail(CONFIG, 'must contain a JSON object')
++  // JSON.parse already checked the syntax. Track member names in each object before duplicates are lost.
++  const scopes = []
++  for (const [part] of source.matchAll(/"(?:[^"\\]|\\[\s\S])*"\s*:|"(?:[^"\\]|\\[\s\S])*"|[{}]/gu)) {
++    if (part === '{') scopes.push(new Set())
++    else if (part === '}') scopes.pop()
++    else if (part.endsWith(':')) {
++      const key = JSON.parse(part.slice(0, -1))
++      const scope = scopes.at(-1)
++      if (scope.has(key)) fail(key, 'is duplicated')
++      scope.add(key)
++    }
++  }
++  for (const [key, value] of Object.entries(config)) {
++    if (!Object.hasOwn(validators, key)) fail(key, 'is unknown')
++    if (value === null && nullable.has(key)) continue
++    if (!validators[key](value, key, dirname(path))) fail(key, 'has an invalid value or type')
++  }
++  return config
++}
++
++/** @param {NodeJS.ProcessEnv} selected Official preset environment. @returns {NodeJS.ProcessEnv} */
++export function applyDesktopDistroEnvironment(selected) {
++  const environment = Object.fromEntries(Object.entries(selected).filter(([name]) => !name.toUpperCase().startsWith(PREFIX)))
++  const path = environment[CONFIG]
++  if (path === undefined) return environment
++  if (!isAbsolute(path)) fail(CONFIG, 'must be the absolute path to a JSON file')
++  const config = readConfig(path)
++  delete environment[CONFIG]
++  if (config.appId != null) environment[DESKTOP_APP_ID_ENV] = config.appId
++  return environment
++}
+diff --git a/apps/desktop/scripts/desktop-package-environment.mjs b/apps/desktop/scripts/desktop-package-environment.mjs
+index 48a66b457ab4e0d8c327f9bef8434d3fdbbe6fbe..707edb7230ebecd04fec3358984cf412bfba8906 100644
+--- a/apps/desktop/scripts/desktop-package-environment.mjs
++++ b/apps/desktop/scripts/desktop-package-environment.mjs
+@@ -13,6 +13,7 @@ import { resolveMacOSPackageSettings } from './macos-package-settings.mjs'
+ import { resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
+ import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
+ import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
++import { applyDesktopDistroEnvironment } from './desktop-distro-config.mjs'
+ 
+ const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
+ const SHARED_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
+@@ -27,11 +28,11 @@ const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDA
+  * @returns {NodeJS.ProcessEnv} Unsigned build environment with the standard application identifier and no update policy.
+  */
+ export function localUnsignedPackageEnvironment(environment = process.env) {
+-  return {
++  return applyDesktopDistroEnvironment({
+     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
+     DSH_DESKTOP_APP_ID: 'com.deepseek.harness',
+     DSH_DESKTOP_UNSIGNED: '1',
+-  }
++  })
+ }
+ 
+ /**
+@@ -97,12 +98,12 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
+     if (!/^[a-f0-9]{32}$/u.test(releaseId)) throw new Error('desktop package: test release ID must contain 32 lowercase hexadecimal characters')
+     settings.DOWNLOAD_TEST_RELEASE_ID = releaseId
+   }
+-  return {
++  return applyDesktopDistroEnvironment({
+     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
+     ...settings,
+     ...(environment.DSH_DESKTOP_UPDATE_CHANNEL === undefined ? {} : { DSH_DESKTOP_UPDATE_CHANNEL: environment.DSH_DESKTOP_UPDATE_CHANNEL }),
+     ...(preset === undefined ? {} : { DSH_PACKAGING_PRESET: preset }),
+-  }
++  })
+ }
+ 
+ function requireReadableFile(environment, name) {
+-- 
+2.52.0.windows.1
+

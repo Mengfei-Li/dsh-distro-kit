@@ -1,0 +1,244 @@
+From 7e84bb024c3683851f5d2e57f911de285ec99bfa Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:09:41 +0000
+Subject: [PATCH] kit(first-start-import): load a packaged migration module
+ before the host starts
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index c20f9dacc956bff838c84ae51effa58d3d035578..1b3464729db38c97b5ef4f556cf2f7a082271fe2 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -62,6 +62,14 @@ const validators = {
+     && value.split('.').every(part => Number(part) <= 65535),
+   displayName: filename,
+   shortcutName: filename,
++  importFrom(value, key, root) {
++    fields(key, value, {
++      source: path => string(path) && (isAbsolute(path) || /^\$\{(?:LOCALAPPDATA|APPDATA|HOME|USERPROFILE)\}(?:[\\/]|$)/u.test(path)),
++      module: path => string(path) && path.endsWith('.mjs') && Boolean(location(key + '.module', path, root)),
++      options: value => value === undefined || object(value),
++    })
++    return true
++  },
+   protocolScheme: value => matches(/^[a-z][a-z0-9+.-]*$/u)(value)
+     && !['dsh-app', 'http', 'https', 'file', 'data', 'javascript'].includes(value),
+   artifactPrefix: matches(token),
+@@ -153,6 +161,11 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
+   if (config.productVersion !== undefined) environment.DSH_DESKTOP_DISTRO_PRODUCT_VERSION = config.productVersion
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
++  if (config.importFrom !== undefined) {
++    const { module, ...settings } = config.importFrom
++    environment.DSH_DESKTOP_DISTRO_IMPORT_MODULE = resolve(dirname(path), module)
++    environment.DSH_DESKTOP_DISTRO_IMPORT_SETTINGS = JSON.stringify(settings)
++  }
+   if (config.shortcutName !== undefined) environment.DSH_DESKTOP_DISTRO_SHORTCUT_NAME = config.shortcutName
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 2e95d5d093e11af6f322975cb78d874c81660844..cfc92decd2d74ba2a342e96bc05f94ca1ba6aee7 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -138,12 +138,15 @@ export function createElectronBuilderConfig(
+   const productVersion = desktopDistroProductVersion(env, baseVersion)
+   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+   const packaged = resolveDesktopBuildCommit(env)
++  const importModule = env.DSH_DESKTOP_DISTRO_IMPORT_MODULE
++  const importSettings = importModule === undefined ? undefined : JSON.parse(env.DSH_DESKTOP_DISTRO_IMPORT_SETTINGS)
+   return {
+     appId,
+     protocols: [{ name: displayName, schemes: [protocolScheme ?? 'dsh'] }],
+     extraMetadata: {
+       dshDesktopAppId: appId,
+       ...distroMetadata,
++      ...(importSettings === undefined ? {} : { dshDesktopFirstStartImport: importSettings }),
+       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
+       ...buildVersion === baseVersion ? {} : { version: buildVersion },
+@@ -200,6 +203,7 @@ export function createElectronBuilderConfig(
+     ],
+     asarUnpack: unpack,
+     extraResources: [
++      ...(importModule === undefined ? [] : [{ from: importModule, to: 'desktop-import.mjs' }]),
+       { from: buildPaths.runtime, to: 'runtime' },
+       { from: resourceAsset('icon-windows.png'), to: 'icon.png' },
+       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
+diff --git a/apps/desktop/src/first-start-import.ts b/apps/desktop/src/first-start-import.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..26c73e4fea4896f46cc7cb6ea886bb6894db2760
+--- /dev/null
++++ b/apps/desktop/src/first-start-import.ts
+@@ -0,0 +1,64 @@
++import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
++import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
++import { pathToFileURL } from 'node:url'
++import { load as loadYaml } from 'js-yaml'
++
++export interface DesktopImportConfig {
++  source: string
++  options?: Record<string, unknown>
++}
++
++function missing(error: unknown): boolean {
++  return (error as NodeJS.ErrnoException).code === 'ENOENT'
++}
++
++async function exists(path: string): Promise<boolean> {
++  try { await lstat(path); return true }
++  catch (error) { if (missing(error)) return false; throw error }
++}
++
++function importSource(source: string): string {
++  const expanded = source.replace(/^\$\{(LOCALAPPDATA|APPDATA|HOME|USERPROFILE)\}(?=[\\/]|$)/u,
++    (token, name: string) => process.env[name] || token)
++  if (!isAbsolute(expanded)) throw new Error('The import source must resolve to an absolute path')
++  return resolve(expanded)
++}
++
++/** The caller owns the desktop instance lock. The module writes only into a staged destination. */
++export async function runFirstStartImport(config: DesktopImportConfig, module: string, destination: string,
++  userData: string): Promise<'skipped' | 'imported' | 'failed'> {
++  let staging: string | undefined
++  try {
++    if (await exists(destination)) return 'skipped'
++    await mkdir(userData, { recursive: true })
++    try { await writeFile(join(userData, 'first-start-import.attempted'), '', { flag: 'wx' }) }
++    catch (error) {
++      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'skipped'
++      throw error
++    }
++    const source = importSource(config.source)
++    const fromSource = relative(source, destination)
++    if (fromSource === '' || (!isAbsolute(fromSource) && !/^\.\.(?:[\\/]|$)/u.test(fromSource))) {
++      throw new Error('The import destination overlaps the source')
++    }
++    if (!await exists(source)) return 'skipped'
++    await mkdir(dirname(destination), { recursive: true })
++    staging = await mkdtemp(join(dirname(destination), '.desktop-import-'))
++    const target = join(staging, 'data')
++    const { default: migrate } = await import(pathToFileURL(module).href)
++    if (typeof migrate !== 'function') throw new Error('The import module must export a default function')
++    await migrate({ importFrom: source, destination: target, options: config.options ?? {}, loadYaml })
++    if (!await exists(target)) return 'skipped'
++    if (!(await lstat(target)).isDirectory()) throw new Error('The import destination must be a directory')
++    if (await exists(destination)) return 'skipped'
++    await rename(target, destination)
++    return 'imported'
++  } catch (error) {
++    console.warn('First-start import failed.', error)
++    return 'failed'
++  } finally {
++    if (staging !== undefined) await rm(staging, { recursive: true, force: true }).catch((error) => {
++      console.warn('Could not clean temporary import files.', error)
++    })
++  }
++}
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index 22c681a44b849310bb975a24eb41717e8da3c837..d1901bf322730d2002a1cd18097c602e9e58c770 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -46,6 +46,7 @@ export const en = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
+   aboutBaseVersion: 'DSH base {version}',
++  firstStartImportFailed: 'Previous data could not be imported. The app will start with a new data directory.',
+   hideApplication: 'Hide DeepSeek Harness',
+   hideOtherApplications: 'Hide Others',
+   showAllApplications: 'Show All',
+@@ -273,6 +274,7 @@ export const zh = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: '版本 V{version}',
+   aboutBaseVersion: '底座 DSH {version}',
++  firstStartImportFailed: '旧资料未能导入，应用会使用新的资料目录启动。',
+   hideApplication: '隐藏 DeepSeek Harness',
+   hideOtherApplications: '隐藏其他',
+   showAllApplications: '显示全部',
+@@ -498,6 +500,7 @@ export const ja = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'バージョン V{version}',
+   aboutBaseVersion: 'ベース DSH {version}',
++  firstStartImportFailed: '以前のデータを取り込めなかったため、新しいデータフォルダーで起動します。',
+   hideApplication: 'DeepSeek Harness を隠す',
+   hideOtherApplications: 'ほかを隠す',
+   showAllApplications: 'すべて表示',
+@@ -723,6 +726,7 @@ export const es = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versión V{version}',
+   aboutBaseVersion: 'Base DSH {version}',
++  firstStartImportFailed: 'No se pudieron importar los datos anteriores. La aplicación se iniciará con una nueva carpeta de datos.',
+   hideApplication: 'Ocultar DeepSeek Harness',
+   hideOtherApplications: 'Ocultar otros',
+   showAllApplications: 'Mostrar todo',
+@@ -948,6 +952,7 @@ export const fr = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'VersionV{version}',
+   aboutBaseVersion: 'DSH-Basis {version}',
++  firstStartImportFailed: 'Impossible d’importer les anciennes données. L’application démarrera avec un nouveau dossier de données.',
+   hideApplication: 'Masquer DeepSeek Harness',
+   hideOtherApplications: 'Masquer les autres',
+   showAllApplications: 'Afficher tout',
+@@ -1173,6 +1178,7 @@ export const de = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
+   aboutBaseVersion: 'Base DSH {version}',
++  firstStartImportFailed: 'Die bisherigen Daten konnten nicht importiert werden. Die App startet mit einem neuen Datenordner.',
+   hideApplication: 'DeepSeek Harness ausblenden',
+   hideOtherApplications: 'Andere ausblenden',
+   showAllApplications: 'Alle einblenden',
+@@ -1398,6 +1404,7 @@ export const ru = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Версия V{version}',
+   aboutBaseVersion: 'База DSH {version}',
++  firstStartImportFailed: 'Не удалось импортировать прежние данные. Приложение запустится с новой папкой данных.',
+   hideApplication: 'Скрыть DeepSeek Harness',
+   hideOtherApplications: 'Скрыть остальные',
+   showAllApplications: 'Показать все',
+@@ -1623,6 +1630,7 @@ export const pt = {
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versão V{version}',
+   aboutBaseVersion: 'Base DSH {version}',
++  firstStartImportFailed: 'Não foi possível importar os dados anteriores. O aplicativo usará uma nova pasta de dados.',
+   hideApplication: 'Ocultar DeepSeek Harness',
+   hideOtherApplications: 'Ocultar outros',
+   showAllApplications: 'Mostrar tudo',
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index cb2940dc49579a9f27419ecd614e0dde3f308ef3..c54cb7830794184d77be4a4f6c6f0b162b63fc85 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -31,6 +31,8 @@ import {
+   type MenuItemConstructorOptions,
+ } from 'electron'
+ import { resolveDesktopPaths } from './paths.ts'
++import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
++import { runFirstStartImport, type DesktopImportConfig } from './first-start-import.ts'
+ import { DesktopProjectManager } from './project-manager.ts'
+ import { createDesktopSharedTextures } from './shared-texture/main.ts'
+ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
+@@ -83,6 +85,7 @@ const distro: {
+   dshDesktopCliName?: string
+   dshDesktopDisplayName?: string
+   dshDesktopBaseVersion?: string
++  dshDesktopFirstStartImport?: DesktopImportConfig
+   dshDesktopProtocolScheme?: string
+   dshDesktopCopyrightLine?: string
+   dshDesktopWorkspaceDirectory?: string
+@@ -461,6 +464,15 @@ async function main(): Promise<void> {
+   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
+   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
+   const resources = runtimeResources()
++  if (distro.dshDesktopFirstStartImport !== undefined) {
++    const result = await runFirstStartImport(distro.dshDesktopFirstStartImport,
++      join(process.resourcesPath, 'desktop-import.mjs'), resolveDshHome(), app.getPath('userData'))
++    if (result === 'failed') {
++      const messages = currentDesktopLocale().messages
++      void dialog.showMessageBox({ type: 'warning', title: messages.aboutProduct,
++        message: messages.firstStartImportFailed }).catch(() => {})
++    }
++  }
+   const paths = resolveDesktopPaths()
+   const development = !app.isPackaged
+   const primaryRuntime = development
+-- 
+2.52.0.windows.1
+

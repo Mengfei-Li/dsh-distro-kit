@@ -1,0 +1,117 @@
+From ffe81bd7dafd39dcc5df9a1e7b943505311937d3 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 03:29:44 +0000
+Subject: [PATCH] kit(unsigned-label): allow unsigned builds to hide or replace
+ the local label
+
+Pass the configured unsigned label through the client build environment and keep version copying available in the sidebar. An empty label uses the product title. Unconfigured builds continue to use the localized fallbacks.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 3bd098eef15091a8017a51e19b3230c33f362f3b..0541f881736b0ae604032127f33ce9b3c6a9c9f9 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -150,6 +150,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.disabledEntries?.length) environment.DSH_DESKTOP_DISTRO_DISABLED_ENTRIES = JSON.stringify(config.disabledEntries)
+   if (config.welcomeGate === 'none') environment.DSH_DESKTOP_DISTRO_WELCOME_GATE = 'none'
+   if (config.disableOfficialReporting === true) environment.DSH_DESKTOP_DISTRO_DISABLE_REPORTING = '1'
++  if (config.unsignedLabel != null) environment.DSH_DESKTOP_DISTRO_UNSIGNED_LABEL = config.unsignedLabel
+   const active = config.appId != null || config.updateFeed != null || config.mandatoryUpdatePolicy != null
+     || config.unsignedLabel != null || (config.preinstalledBundles?.length ?? 0) > 0
+     || Object.keys(environment).some(name => name.startsWith(PREFIX))
+diff --git a/apps/desktop/scripts/pack-local-packages.ts b/apps/desktop/scripts/pack-local-packages.ts
+index 79136479f078e86647d799cd52788931644ba2a1..562e856fc1be081c7232141be00e953feca2845e 100644
+--- a/apps/desktop/scripts/pack-local-packages.ts
++++ b/apps/desktop/scripts/pack-local-packages.ts
+@@ -18,7 +18,7 @@ async function main(): Promise<void> {
+   if (values.out === undefined) throw new Error('desktop local pack: --out must name the package staging directory')
+   const concurrency = parsePackConcurrency(values.concurrency)
+   const root = process.cwd()
+-  const environment = resolveClientBuildEnvironment(repositoryClientBuildEnvironment(root), 'local')
++  const environment = resolveClientBuildEnvironment(repositoryClientBuildEnvironment(root), 'local', process.env)
+   readClientBuildRecord(root, environment)
+   const destination = resolve(root, values.out)
+   const packed = await packFamilyMembers(root, releaseFamily('dsh'), destination, concurrency)
+diff --git a/packages/client/ui-sidebar/src/client/SidebarRoot.tsx b/packages/client/ui-sidebar/src/client/SidebarRoot.tsx
+index f9641590a2f9373c7a1e2ac32d61463b05219d0a..35b94b300e6dccafc4fe40d00c471b679d18b315 100644
+--- a/packages/client/ui-sidebar/src/client/SidebarRoot.tsx
++++ b/packages/client/ui-sidebar/src/client/SidebarRoot.tsx
+@@ -295,6 +295,7 @@ export function SidebarRoot({
+             the collapsed rail's logo is the expand toggle below instead.
+             Mouse clicks on the local-build fallbacks copy the version instead. */}
+         {wide && (() => {
++          const localBuildLabel = process.env.DSH_CLIENT_UNSIGNED_LABEL ?? t('brand.localBuild')
+           const identity = (
+             <span className={css.brandIdentity} aria-hidden="true">
+               <span className={css.brandMark}>
+@@ -307,10 +308,10 @@ export function SidebarRoot({
+               <span className={css.brandName}>
+                 {renderSlot('sidebar.brand.name', {}, {
+                   fallback: buildVersion === undefined
+-                    ? <span className={css.fallbackBrandName}>{t('brand.localBuild')}</span>
++                    ? localBuildLabel === '' ? null : <span className={css.fallbackBrandName}>{localBuildLabel}</span>
+                     : (
+                       <span className={clsx(css.localBuildBrand, css.copyVersion)} data-copy-version onClick={copyVersion(buildVersion)}>
+-                        <span className={css.localBuildTitle}>{t('brand.localBuild')}</span>
++                        {localBuildLabel !== '' && <span className={css.localBuildTitle}>{localBuildLabel}</span>}
+                         <span className={css.buildVersion}>{buildVersion}</span>
+                       </span>
+                     ),
+diff --git a/scripts/build.ts b/scripts/build.ts
+index 9f4b314d4668776f6dbe8e038a0512fbda4e1222..26b22cd69cea57f27867eb0cce2ab4298181a8fd 100644
+--- a/scripts/build.ts
++++ b/scripts/build.ts
+@@ -296,7 +296,9 @@ async function main(): Promise<number> {
+   }
+ 
+   const repositoryEnvironment = repositoryClientBuildEnvironment(root, process.env)
+-  const clientEnvironment = resolveClientBuildEnvironment(repositoryEnvironment, profile ?? process.env[CLIENT_BUILD_PROFILE_SELECTOR])
++  const clientEnvironment = resolveClientBuildEnvironment(
++    repositoryEnvironment, profile ?? process.env[CLIENT_BUILD_PROFILE_SELECTOR], process.env,
++  )
+   const environment = environmentOverlay(process.env, clientBuildProcessEnvironment(process.env, clientEnvironment))
+   rmSync(resolve(root, CLIENT_BUILD_RECORD_PATH), { force: true })
+   const animator = animatorBuild(root, process.platform)
+diff --git a/scripts/client-build-environment.ts b/scripts/client-build-environment.ts
+index 952c3be61228d5bc90d427a62b505f738e55cc5d..7289d76c8120f60914570dc2415c275e89e662a4 100644
+--- a/scripts/client-build-environment.ts
++++ b/scripts/client-build-environment.ts
+@@ -143,11 +143,10 @@ export function officialClientBuildEnvironment(
+   root: string,
+   environment: NodeJS.ProcessEnv = process.env,
+ ): Readonly<Record<`DSH_CLIENT_${string}`, string>> {
+-  return {
++  return resolveClientBuildEnvironment({
+     DSH_CLIENT_COMMIT_HASH: repositoryCommitHash(root, environment),
+     DSH_CLIENT_VERSION: repositoryVersion(root),
+-    ...OFFICIAL_CLIENT_BUILD_ENVIRONMENT,
+-  }
++  }, 'official', environment)
+ }
+ 
+ /** Digest of every client artifact produced by the complete root build. */
+@@ -201,6 +200,7 @@ export function parseClientBuildProfile(value: string | undefined): 'official' |
+ export function resolveClientBuildEnvironment(
+   environment: NodeJS.ProcessEnv,
+   selector: string | undefined = environment[CLIENT_BUILD_PROFILE_SELECTOR],
++  desktopEnvironment: NodeJS.ProcessEnv = environment,
+ ): ClientBuildEnvironment {
+   const profile = parseClientBuildProfile(selector)
+   if (profile === undefined) return clientBuildEnvironment(environment)
+@@ -212,9 +212,13 @@ export function resolveClientBuildEnvironment(
+   if (version === undefined) {
+     throw new Error(`${CLIENT_VERSION_VARIABLE} is required for the ${profile} client build profile`)
+   }
+-  const desktopTitle = environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
++  const unsignedLabel = profile === 'local' ? desktopEnvironment.DSH_DESKTOP_DISTRO_UNSIGNED_LABEL : undefined
++  const desktopTitle = unsignedLabel === ''
++    ? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
++    : unsignedLabel ?? desktopEnvironment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
+   return {
+     ...(desktopTitle === undefined ? {} : { DSH_CLIENT_TITLE: desktopTitle }),
++    ...(unsignedLabel === undefined ? {} : { DSH_CLIENT_UNSIGNED_LABEL: unsignedLabel }),
+     DSH_CLIENT_COMMIT_HASH: commitHash,
+     DSH_CLIENT_VERSION: version,
+     ...(profile === 'official' ? OFFICIAL_CLIENT_BUILD_ENVIRONMENT : {
+-- 
+2.52.0.windows.1
+

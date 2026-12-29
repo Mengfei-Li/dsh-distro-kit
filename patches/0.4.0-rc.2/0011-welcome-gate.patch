@@ -1,0 +1,167 @@
+From 6edaa7bfc921bf2147bbf1cbc2aa673345998397 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 03:26:59 +0000
+Subject: [PATCH] kit(welcome-gate): let distributions bypass the native
+ welcome gate
+
+Carry the opt-out through the builder manifest into Electron and read only appearance preferences at workspace entry. Guard logout, expiration, and cancelled quit transitions. The unset or official gate retains the existing account and key checks.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index cf868aaac10a7534bdc01e2eeca910b610354aa1..2b04d62500e39478b3622a26ab7f8002ef9c7a93 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -146,6 +146,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
+   if (config.copyrightLine != null) environment.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE = config.copyrightLine
+   if (config.modelRequestIdentity != null) environment.DSH_DESKTOP_DISTRO_MODEL_REQUEST_IDENTITY = JSON.stringify(config.modelRequestIdentity)
++  if (config.welcomeGate === 'none') environment.DSH_DESKTOP_DISTRO_WELCOME_GATE = 'none'
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 1767796fd4ecd68b8ff9c18689d30c4ccd410de0..5a39ae40e89087b78897e75fc4d25f6fe8f714ef 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -66,6 +66,7 @@ export function createElectronBuilderConfig(
+     : join(assetDir, 'resources', name)
+   const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
+   const distroMetadata = {
++    ...(env.DSH_DESKTOP_DISTRO_WELCOME_GATE === 'none' ? { dshDesktopWelcomeGate: 'none' } : {}),
+     ...(copyrightLine === undefined ? {} : { dshDesktopCopyrightLine: copyrightLine }),
+     ...(protocolScheme === undefined ? {} : { dshDesktopProtocolScheme: protocolScheme }),
+     ...(displayName === 'DeepSeek Harness' ? {} : { dshDesktopDisplayName: displayName }),
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 42e7cd59a030c4a7b2f782ffb7abd45681550191..6b0e9b53211e2be0c3350b22e24be060d028d168 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -84,7 +84,9 @@ const distro: {
+   dshDesktopDisplayName?: string
+   dshDesktopProtocolScheme?: string
+   dshDesktopCopyrightLine?: string
++  dshDesktopWelcomeGate?: 'none'
+ } = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
++const officialWelcome = distro.dshDesktopWelcomeGate !== 'none'
+ const distroDataName = distro.dshDesktopDataName
+ const cliName = distro.dshDesktopCliName
+ const displayName = distro.dshDesktopDisplayName
+@@ -659,7 +661,7 @@ async function main(): Promise<void> {
+             focusPrimaryWindow()
+           }
+           if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
+-          if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
++          if (officialWelcome && previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
+             void readWelcomeState().then(async (value) => {
+               if (needsWelcome(value) && !quitting) {
+                 if (enteredWorkspace) {
+@@ -676,6 +678,7 @@ async function main(): Promise<void> {
+         }, () => {
+           // The stream reconnects; a transport failure does not change account state.
+         }, () => {
++          if (!officialWelcome) return
+           void readWelcomeState().then(async (value) => {
+             if (!needsWelcome(value) || quitting) return
+             pendingWelcomeNotice = 'session-expired'
+@@ -1703,14 +1706,16 @@ async function main(): Promise<void> {
+   }
+   const openInitialWindow = async (): Promise<void> => {
+     if (quitting || recovery.active) return
+-    const state = await readWelcomeState()
++    if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
++    const state = officialWelcome ? await readWelcomeState() : undefined
++    const appearance = state ?? await welcomeBackend.readAppearance()
+     if (isQuitting() || backend.state.phase !== 'ready') return
+-    nativeTheme.themeSource = state.themePreference
+-    locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages, cliName, displayName)
++    nativeTheme.themeSource = appearance.themePreference
++    locale = resolveDesktopStartupLocale(appearance.localePreference, systemLanguages, cliName, displayName)
+     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
+     windowsLanguage = locale.id
+     refreshApplicationMenu()
+-    if (!enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, hasApiKey: state.hasApiKey })) {
++    if (state !== undefined && !enteredWorkspace && needsWelcome(state)) {
+       // A later login must retain its own activation policy instead of replaying startup focus.
+       raiseAfterUpdate = false
+       await showWelcome()
+@@ -1811,7 +1816,7 @@ async function main(): Promise<void> {
+       if (approved) { finishQuit(); return }
+       // Keep a live Linux welcome window hidden or minimized when a tray quit is cancelled.
+       if (process.platform === 'linux' && welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) return
+-      if (!enteredWorkspace && !recovery.active) void showWelcome().catch((error: unknown) => { reportFatal(error, 'main') })
++      if (officialWelcome && !enteredWorkspace && !recovery.active) void showWelcome().catch((error: unknown) => { reportFatal(error, 'main') })
+     }).catch((error: unknown) => { console.error(error); if (!quitting && !shellInstallerOwnsQuit) finishQuit() })
+   })
+ 
+diff --git a/apps/desktop/src/welcome-backend.ts b/apps/desktop/src/welcome-backend.ts
+index 1c8fd919d05f5372e0b4f8089a81024dfdbd54cf..16670a1f9230cecc86ca3b2be0b6513951a876f6 100644
+--- a/apps/desktop/src/welcome-backend.ts
++++ b/apps/desktop/src/welcome-backend.ts
+@@ -23,6 +23,8 @@ export interface DesktopWelcomeBackend {
+   report(event: ProductEvent): Promise<void>
+   /** @returns Configured-key presence and the shared language and theme preferences, without credential values. */
+   read(): Promise<WelcomeState>
++  /** @returns Language and theme without checking account or credentials. */
++  readAppearance(): Promise<Pick<WelcomeState, 'localePreference' | 'themePreference'>>
+   /** @returns The saved UI language without account or provider requests. */
+   readLocalePreference(): Promise<string | null>
+   /**
+@@ -69,15 +71,19 @@ export function connectDesktopWelcome(
+     return envelope.result.value
+   }
+   const account = desktopAccountBackend(origin, invoke, cookie)
+-  const settingsAndReference = async () => {
++  const readNamespaces = async (): Promise<unknown[]> => {
+     const settings = await invoke({ namespace: 'settings', method: 'describe', args: {} })
+     if (!record(settings) || !Array.isArray(settings.namespaces)) throw new Error('desktop welcome: missing settings namespaces')
+-    const official: unknown = settings.namespaces.find((item: unknown) => record(item) && item.ns === 'llm-deepseek')
+-    if (official === undefined) return { settings: { namespaces: settings.namespaces }, ref: undefined }
++    return settings.namespaces
++  }
++  const settingsAndReference = async () => {
++    const namespaces = await readNamespaces()
++    const official: unknown = namespaces.find((item: unknown) => record(item) && item.ns === 'llm-deepseek')
++    if (official === undefined) return { namespaces, ref: undefined }
+     if (!record(official) || !record(official.value) || typeof official.value.apiKeyEnv !== 'string') {
+       throw new Error('desktop welcome: missing official DeepSeek credential reference')
+     }
+-    return { settings: { namespaces: settings.namespaces }, ref: official.value.apiKeyEnv }
++    return { namespaces, ref: official.value.apiKeyEnv }
+   }
+   const localePreference = (namespaces: unknown[]): string | null => {
+     const locale: unknown = namespaces.find((item: unknown) => record(item) && item.ns === 'locale')
+@@ -96,10 +102,9 @@ export function connectDesktopWelcome(
+     return 'system'
+   }
+   const read = async (): Promise<WelcomeState> => {
+-    const { settings, ref } = await settingsAndReference()
++    const { namespaces, ref } = await settingsAndReference()
+     const providers = await invoke({ namespace: 'llm', method: 'listConfigurableProviders', args: {} })
+     if (!Array.isArray(providers)) throw new Error('desktop welcome: invalid provider directory')
+-    const namespaces = settings.namespaces
+     const refs = providers.flatMap((provider: unknown) => {
+       if (!record(provider) || typeof provider.settingsNs !== 'string' || !Array.isArray(provider.settingsPath)) {
+         throw new Error('desktop welcome: invalid provider settings address')
+@@ -132,6 +137,10 @@ export function connectDesktopWelcome(
+   return {
+     account,
+     read,
++    async readAppearance() {
++      const namespaces = await readNamespaces()
++      return { localePreference: localePreference(namespaces), themePreference: themePreference(namespaces) }
++    },
+     async analyticsEnabled() {
+       const enabled = await invoke({ namespace: 'productAnalytics', method: 'enabled', args: {} }, AbortSignal.timeout(1000))
+       if (typeof enabled !== 'boolean') throw new Error('desktop analytics: invalid collection policy')
+@@ -139,9 +148,7 @@ export function connectDesktopWelcome(
+     },
+     async report(event) { await invoke({ namespace: 'productAnalytics', method: 'report', args: { event } }, AbortSignal.timeout(1000)) },
+     async readLocalePreference() {
+-      const settings = await invoke({ namespace: 'settings', method: 'describe', args: {} })
+-      if (!record(settings) || !Array.isArray(settings.namespaces)) throw new Error('desktop welcome: missing settings namespaces')
+-      return localePreference(settings.namespaces)
++      return localePreference(await readNamespaces())
+     },
+     async save(apiKey) {
+       if (!/^[\x21-\x7e]+$/.test(apiKey)) return { ok: false }
+-- 
+2.52.0.windows.1
+

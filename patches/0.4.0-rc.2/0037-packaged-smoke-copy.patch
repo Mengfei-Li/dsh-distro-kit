@@ -1,0 +1,37 @@
+From e1c896a5e73b1c4b08b63bd3b2356fd1da19fd86 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 21:27:50 +0000
+Subject: [PATCH] kit(packaged-smoke-copy): use a physical short path for
+ Windows runtime checks
+
+
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index ae2ca8766ac0a11a13c7a00ad90ef18499229d35..3ef47ae4d0e1673a43cc91202a548203446e73b1 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -1,5 +1,5 @@
+ /** Validate the assembled application, including native Office conversion outside ASAR. */
+-import { mkdtemp, rm, symlink } from 'node:fs/promises'
++import { cp, mkdtemp, rm } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { basename, dirname, join } from 'node:path'
+ import { parseArgs } from 'node:util'
+@@ -23,11 +23,11 @@ if (windows && !values.unsigned) await verifyWindowsCode(dirname(executable))
+ if (windows && join(resources, 'app.asar.unpacked/dsh/node_modules/node-pty/third_party').length >= 220) {
+   // ConPTY loads its dependencies via native Win32 paths, including from the temporary packaging tree.
+   const temporary = await mkdtemp(join(tmpdir(), 'dsh-smoke-'))
+-  const alias = join(temporary, 'app')
++  const testCopy = join(temporary, 'app')
+   try {
+-    await symlink(dirname(executable), alias, 'junction')
+-    const shortResources = join(alias, 'resources')
+-    await smokePreparedRuntime(join(shortResources, 'app.asar', 'dsh'), join(alias, basename(executable)),
++    await cp(dirname(executable), testCopy, { recursive: true })
++    const shortResources = join(testCopy, 'resources')
++    await smokePreparedRuntime(join(shortResources, 'app.asar', 'dsh'), join(testCopy, basename(executable)),
+       join(shortResources, 'runtime'), descriptor)
+   } finally {
+     await rm(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
+-- 
+2.52.0.windows.1
+

@@ -1,0 +1,238 @@
+From 806f60e3eb39873c55b218be602abc8c90dd410d Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:07:42 +0000
+Subject: [PATCH] kit(product-version): separate distribution releases from the
+ bundled DSH version
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.d.mts b/apps/desktop/scripts/desktop-distro-config.d.mts
+index 92371f48a068f54590caba58391eefc785c913fa..6ab89488d152c9c8c829c729d94d1d36c5d80a9b 100644
+--- a/apps/desktop/scripts/desktop-distro-config.d.mts
++++ b/apps/desktop/scripts/desktop-distro-config.d.mts
+@@ -1,3 +1,4 @@
+ export function applyDesktopDistroEnvironment(selected: NodeJS.ProcessEnv): NodeJS.ProcessEnv
+ export function desktopArtifactPrefix(environment: NodeJS.ProcessEnv): string
++export function desktopDistroProductVersion(environment: NodeJS.ProcessEnv, baseVersion: string): string
+ export function desktopProductFilename(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index a77822538d4b50004d642ab66291fc653948a404..f87c473860d8be27bb7d7e16d9079f7500321676 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -58,6 +58,8 @@ const validators = {
+   dataName: directoryName,
+   cliName: directoryName,
+   productName: filename,
++  productVersion: value => matches(/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/u)(value)
++    && value.split('.').every(part => Number(part) <= 65535),
+   displayName: filename,
+   protocolScheme: value => matches(/^[a-z][a-z0-9+.-]*$/u)(value)
+     && !['dsh-app', 'http', 'https', 'file', 'data', 'javascript'].includes(value),
+@@ -148,6 +150,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.appId != null) environment[DESKTOP_APP_ID_ENV] = config.appId
+   if (config.dataName != null) environment.DSH_DESKTOP_DISTRO_DATA_NAME = config.dataName
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
++  if (config.productVersion !== undefined) environment.DSH_DESKTOP_DISTRO_PRODUCT_VERSION = config.productVersion
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+@@ -181,6 +184,11 @@ export function applyDesktopDistroEnvironment(selected) {
+   return environment
+ }
+ 
++/** @param {NodeJS.ProcessEnv} environment @param {string} baseVersion */
++export function desktopDistroProductVersion(environment, baseVersion) {
++  return environment.DSH_DESKTOP_DISTRO_PRODUCT_VERSION ?? baseVersion
++}
++
+ /** @param {NodeJS.ProcessEnv} environment @param {NodeJS.Platform} platform */
+ export function desktopProductFilename(environment, platform) {
+   const name = environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 8876a829b4b4286a73edac01a09a8b353d24aa65..64ca9ef6eda4bef52a246e25e5dc2142de47e130 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -1,5 +1,5 @@
+ import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
+-import { desktopArtifactPrefix } from './desktop-distro-config.mjs'
++import { desktopDistroProductVersion, desktopArtifactPrefix } from './desktop-distro-config.mjs'
+ import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
+ import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
+ import { X509Certificate } from 'node:crypto'
+@@ -134,7 +134,8 @@ export function createElectronBuilderConfig(
+   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
+   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
+   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
+-  const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
++  const baseVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
++  const productVersion = desktopDistroProductVersion(env, baseVersion)
+   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+   const packaged = resolveDesktopBuildCommit(env)
+   return {
+@@ -145,7 +146,8 @@ export function createElectronBuilderConfig(
+       ...distroMetadata,
+       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
+-      ...buildVersion === productVersion ? {} : { version: buildVersion },
++      ...buildVersion === baseVersion ? {} : { version: buildVersion },
++      ...(env.DSH_DESKTOP_DISTRO_PRODUCT_VERSION === undefined ? {} : { dshDesktopBaseVersion: baseVersion }),
+       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
+     },
+     productName,
+@@ -250,7 +252,7 @@ export function createElectronBuilderConfig(
+         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+           context.packager.appInfo.updaterCacheDirName)
+       }
+-      await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
++      await verifyDesktopRuntime(buildPaths.dsh, baseVersion, { platform: resolvedPlatform, arch: resolvedArch })
+       // Unsigned Windows builds skip electron-builder's afterSign hook.
+       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
+     },
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index 162404fb9635b3ded607728a3afc66a4b3390973..fc5ed3a3cb3828fa9cc504ead75015a57eb9ba59 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -10,7 +10,7 @@ import {
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { desktopArtifactOutput, desktopTargetBuildPaths, type DesktopBuildTarget } from './desktop-build-paths.mjs'
+ import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
+-import { desktopArtifactPrefix, desktopProductFilename } from './desktop-distro-config.mjs'
++import { desktopArtifactPrefix, desktopDistroProductVersion, desktopProductFilename } from './desktop-distro-config.mjs'
+ import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+ import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
+ import { withWindowsSigningStage } from './windows-signing-stage.mjs'
+@@ -154,7 +154,7 @@ function writeReleaseRecord(
+   if (desktopVersion !== dshVersion) {
+     throw new Error(`desktop package: desktop version ${desktopVersion} does not match dsh version ${dshVersion}`)
+   }
+-  const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
++  const buildVersion = resolveDesktopBuildVersion(environment, desktopDistroProductVersion(environment, dshVersion))
+   const packaged = resolveDesktopBuildCommit(environment)
+   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+   const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
+@@ -366,7 +366,8 @@ async function main(): Promise<void> {
+     : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
+       unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
+     })
+-  const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
++  const baseVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
++  const productVersion = desktopDistroProductVersion(environment, baseVersion)
+   // Release settings come from the selected configuration files, so the version this run publishes is an
+   // argument; the environment variable below only carries it to the child processes that build.
+   const buildVersion = await resolveRequestedBuildVersion(invocation, productVersion, environment)
+@@ -582,7 +583,8 @@ export async function packageTarget(
+     await withMacOSNotarizationProxy(mac?.notarizationProxy, () => packageMacOSArtifacts({
+       arch: target.arch,
+       // electron-builder named these artifacts after the published version, so locating them uses the same identifier.
+-      version: resolveDesktopBuildVersion(environment, packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')),
++      version: resolveDesktopBuildVersion(environment, desktopDistroProductVersion(environment,
++        packageVersion(join(APP_ROOT, 'package.json'), 'desktop package'))),
+       artifactsRoot: buildPaths.artifacts,
+       environment: electronBuilderEnv,
+     }, buildMacArtifact), undefined, undefined, proxyEvent)
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index b5c16c1c90643ae6097351021e4e4ec6bfdb26ad..22c681a44b849310bb975a24eb41717e8da3c837 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -45,6 +45,7 @@ export const en = {
+   settingsMenu: 'Settings…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
++  aboutBaseVersion: 'DSH base {version}',
+   hideApplication: 'Hide DeepSeek Harness',
+   hideOtherApplications: 'Hide Others',
+   showAllApplications: 'Show All',
+@@ -271,6 +272,7 @@ export const zh = {
+   settingsMenu: '设置…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: '版本 V{version}',
++  aboutBaseVersion: '底座 DSH {version}',
+   hideApplication: '隐藏 DeepSeek Harness',
+   hideOtherApplications: '隐藏其他',
+   showAllApplications: '显示全部',
+@@ -495,6 +497,7 @@ export const ja = {
+   settingsMenu: '設定…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'バージョン V{version}',
++  aboutBaseVersion: 'ベース DSH {version}',
+   hideApplication: 'DeepSeek Harness を隠す',
+   hideOtherApplications: 'ほかを隠す',
+   showAllApplications: 'すべて表示',
+@@ -719,6 +722,7 @@ export const es = {
+   settingsMenu: 'Configuración…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versión V{version}',
++  aboutBaseVersion: 'Base DSH {version}',
+   hideApplication: 'Ocultar DeepSeek Harness',
+   hideOtherApplications: 'Ocultar otros',
+   showAllApplications: 'Mostrar todo',
+@@ -943,6 +947,7 @@ export const fr = {
+   settingsMenu: 'Paramètres…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'VersionV{version}',
++  aboutBaseVersion: 'DSH-Basis {version}',
+   hideApplication: 'Masquer DeepSeek Harness',
+   hideOtherApplications: 'Masquer les autres',
+   showAllApplications: 'Afficher tout',
+@@ -1167,6 +1172,7 @@ export const de = {
+   settingsMenu: 'Einstellungen…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
++  aboutBaseVersion: 'Base DSH {version}',
+   hideApplication: 'DeepSeek Harness ausblenden',
+   hideOtherApplications: 'Andere ausblenden',
+   showAllApplications: 'Alle einblenden',
+@@ -1391,6 +1397,7 @@ export const ru = {
+   settingsMenu: 'Настройки…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Версия V{version}',
++  aboutBaseVersion: 'База DSH {version}',
+   hideApplication: 'Скрыть DeepSeek Harness',
+   hideOtherApplications: 'Скрыть остальные',
+   showAllApplications: 'Показать все',
+@@ -1615,6 +1622,7 @@ export const pt = {
+   settingsMenu: 'Configurações…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versão V{version}',
++  aboutBaseVersion: 'Base DSH {version}',
+   hideApplication: 'Ocultar DeepSeek Harness',
+   hideOtherApplications: 'Ocultar outros',
+   showAllApplications: 'Mostrar tudo',
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 4cdad740e66ea2292a3b454907b8186487391fca..cb2940dc49579a9f27419ecd614e0dde3f308ef3 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -82,6 +82,7 @@ const distro: {
+   dshDesktopDataName?: string
+   dshDesktopCliName?: string
+   dshDesktopDisplayName?: string
++  dshDesktopBaseVersion?: string
+   dshDesktopProtocolScheme?: string
+   dshDesktopCopyrightLine?: string
+   dshDesktopWorkspaceDirectory?: string
+@@ -549,10 +550,12 @@ async function main(): Promise<void> {
+   }
+   // Copy comes from the same locale as the update prompts so the dialog
+   // chrome and its content never mix languages.
++  const aboutBaseVersion = (messages: DesktopMessages): string => distro.dshDesktopBaseVersion === undefined
++    ? '' : formatDesktopMessage(messages.aboutBaseVersion, { version: distro.dshDesktopBaseVersion })
+   const showAbout = async (): Promise<void> => {
+     const version = formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() })
+     await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
+-      detail: distro.dshDesktopCopyrightLine === undefined ? version : `${version}\n${distro.dshDesktopCopyrightLine}`,
++      detail: [version, aboutBaseVersion(locale.messages), distro.dshDesktopCopyrightLine].filter(Boolean).join('\n'),
+       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
+   }
+   const commandManager = new DesktopCommandManager({
+@@ -1321,8 +1324,7 @@ async function main(): Promise<void> {
+   app.setAboutPanelOptions({
+     applicationName: displayName ?? 'DeepSeek Harness',
+     applicationVersion: app.getVersion(),
+-    // The release has no separate build number; omit Electron's bundle version.
+-    version: '',
++    version: aboutBaseVersion(locale.messages),
+     copyright: distro.dshDesktopCopyrightLine ?? '',
+     iconPath: applicationIconPath,
+   })
+-- 
+2.52.0.windows.1
+

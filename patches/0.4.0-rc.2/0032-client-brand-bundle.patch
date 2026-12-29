@@ -1,0 +1,106 @@
+From 6128d5f2caca719f8ce994b77c1a436d482d55eb Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:46:18 +0000
+Subject: [PATCH] kit(client-brand-bundle): emit branded copy from the actual
+ bundle transform
+
+
+diff --git a/apps/desktop/installer/uninstall-report.h b/apps/desktop/installer/uninstall-report.h
+index 7917420eb11001f3ea2a0ec6ee78bcfb65cabd14..5c94e741eb69c7053f84cf90ce400f0d500e59e8 100644
+--- a/apps/desktop/installer/uninstall-report.h
++++ b/apps/desktop/installer/uninstall-report.h
+@@ -1,12 +1,13 @@
+ // Manual uninstall diagnostics and native dialogs. The NSIS caller owns one session until process exit.
+ #pragma once
+ #include <commdlg.h>
++#include "display-name.h"
+ #include "uninstall-data.h"
+ #include "extract-report.h"
+ 
+ namespace uninstall_report {
+ struct Session {
+-    std::wstring text = L"DeepSeek Harness uninstall report\r\n";
++    std::wstring text = DSH_INSTALLER_DISPLAY_NAME L" uninstall report\r\n";
+     std::wstring path;
+     bool issues = false;
+     bool mainBlocked = false;
+@@ -58,7 +59,9 @@ inline UINT Width(HWND parent) {
+ }
+ inline bool Save(HWND parent, Session& session, LPCWSTR caption, LPCWSTR failed) {
+     for (;;) {
+-        WCHAR filename[32768] = L"DeepSeek-Harness-uninstall-report.txt";
++        WCHAR filename[32768] = DSH_INSTALLER_DISPLAY_NAME L"-uninstall-report.txt";
++        if (_wcsicmp(DSH_INSTALLER_DISPLAY_NAME, L"DeepSeek Harness") == 0)
++            wcscpy_s(filename, L"DeepSeek-Harness-uninstall-report.txt");
+         OPENFILENAMEW picker{};
+         picker.lStructSize = sizeof(picker);
+         picker.hwndOwner = parent;
+diff --git a/apps/desktop/installer/uninstall.nsh b/apps/desktop/installer/uninstall.nsh
+index d8391d1ae4ccf0f23eb5801a169947ad074528a5..9407d49734d5144d6b780f89f12e5898cc5e8505 100644
+--- a/apps/desktop/installer/uninstall.nsh
++++ b/apps/desktop/installer/uninstall.nsh
+@@ -34,7 +34,10 @@ Function un.BeginCleanup
+   InitPluginsDir
+   File "/oname=$PLUGINSDIR\window-frame.dll" "${INSTALLER_BUILD_DIR}\window-frame.dll"
+   System::Call 'kernel32::GetCurrentProcessId() i.r0'
+-  StrCpy $UnReportPath "$TEMP\DeepSeek-Harness-uninstall-$0.txt"
++  !ifndef DSH_DISTRO_INSTALLER_DISPLAY_NAME
++    !define DSH_DISTRO_INSTALLER_DISPLAY_NAME "DeepSeek-Harness"
++  !endif
++  StrCpy $UnReportPath "$TEMP\${DSH_DISTRO_INSTALLER_DISPLAY_NAME}-uninstall-$0.txt"
+   System::Call '$PLUGINSDIR\window-frame.dll::UninstallBegin(w "$UnReportPath") p.r0 ?c'
+   StrCpy $UnSession $0
+   ${If} $UnSession == 0
+diff --git a/apps/desktop/scripts/windows-directory-installer.mjs b/apps/desktop/scripts/windows-directory-installer.mjs
+index 5e1c8d2a165c3ce67481665ee15da88f80cacf54..bb1f27dcd8de1b9cf7fbabf0c285de7536c34d4b 100644
+--- a/apps/desktop/scripts/windows-directory-installer.mjs
++++ b/apps/desktop/scripts/windows-directory-installer.mjs
+@@ -94,6 +94,8 @@ export function installWindowsDirectoryInstaller() {
+     adapted = replaceOnce(adapted, '!include "uninstaller.nsh"', `!include "${uninstaller}"`)
+     const dataName = this.packager.config.extraMetadata?.dshDesktopDataName
+     if (dataName !== undefined) adapted = `!define DSH_DISTRO_DATA_NAME "${dataName}"\n${adapted}`
++    const displayName = this.packager.config.extraMetadata?.dshDesktopDisplayName
++    if (displayName !== undefined) adapted = `!define DSH_DISTRO_INSTALLER_DISPLAY_NAME "${displayName}"\n${adapted}`
+     return `!define DSH_UPDATER_CACHE_NAME "${this.packager.appInfo.updaterCacheDirName}"\n!define DSH_SEVENZIP_PATH "${tool}"\n!define DSH_SEVENZIP_LICENSE_DIR "${dirname(dirname(sourceTool))}"\n${await compute.call(this, adapted, ...args)}`
+   }
+ }
+diff --git a/packages/client/distro-copy.ts b/packages/client/distro-copy.ts
+index ff37ffa77bfd0dbc88a950bce4d43be9dfe39ae4..192fc337d5017865a17418d23b7980619f688843 100644
+--- a/packages/client/distro-copy.ts
++++ b/packages/client/distro-copy.ts
+@@ -28,21 +28,19 @@ export function distroClientCopy(environment: NodeJS.ProcessEnv) {
+         }
+         function replaceInitializer(node: ts.StringLiteralLike) {
+           const parent = node.parent
+-          if ((ts.isPropertyAssignment(parent) || (cuaFirstUse && ts.isVariableDeclaration(parent))) && node === parent.initializer) {
+-            const key = parent.name.getText(source).replace(/^['"]|['"]$/gu, '')
+-            // Runtime requirements and attribution continue identifying the actual base, SDK, and licensors.
+-            if (!/copyright|licen[sc]e|^versionsBlockedDetail$/iu.test(key)) {
+-              const next = key === 'hero.headline' && slogan !== undefined ? slogan
+-                : name === undefined ? node.text : node.text.replace(product, () => name)
+-              if (next !== node.text) {
+-                output.overwrite(node.getStart(source), node.end, JSON.stringify(next))
+-                changed = true
+-              }
+-            }
+-          }
++          const property = ts.isPropertyAssignment(parent) || (cuaFirstUse && ts.isVariableDeclaration(parent))
++          if (!(property && node === parent.initializer) && !ts.isArrayLiteralExpression(parent)) return
++          const key = property ? parent.name.getText(source).replace(/^['"]|['"]$/gu, '') : ''
++          // Runtime requirements and attribution continue identifying the actual base, SDK, and licensors.
++          if (/copyright|licen[sc]e|^versionsBlockedDetail$/iu.test(key)) return
++          const next = key === 'hero.headline' && slogan !== undefined ? slogan
++            : name === undefined ? node.text : node.text.replaceAll('DSH Computer Use', 'Computer Use').replace(product, () => name)
++          if (next === node.text) return
++          output.overwrite(node.getStart(source), node.end, JSON.stringify(next))
++          changed = true
+         }
+         visit(source)
+-        return changed ? output : undefined
++        return changed ? { code: output } : undefined
+       },
+     },
+   }
+-- 
+2.52.0.windows.1
+

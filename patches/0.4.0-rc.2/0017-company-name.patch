@@ -1,0 +1,51 @@
+From 4c82bd2aed70ccec116c8d50444d2cdd196306ed Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 05:33:55 +0000
+Subject: [PATCH] kit(company-name): use the distribution author in Windows
+ metadata
+
+Validate companyName in the distro reader and pass it through electron-builder's author metadata. The native executable and NSIS metadata share its company name. Unconfigured packages keep the official author.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 7a4e86e49d800d341d9573a3d092e3e470a1eae6..e9c9d7d68dde8166a4c0d61f2b5d4a71833092bc 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -66,6 +66,7 @@ const validators = {
+     return true
+   },
+   copyrightLine: string,
++  companyName: string,
+   modelRequestIdentity(value, key) {
+     fields(key, value, {
+       product: matches(token),
+@@ -149,6 +150,9 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
+   if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
+   if (config.copyrightLine != null) environment.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE = config.copyrightLine
++  if (config.companyName !== undefined && config.companyName !== 'Hangzhou DeepSeek Artificial Intelligence Co., Ltd.') {
++    environment.DSH_DESKTOP_DISTRO_COMPANY_NAME = config.companyName
++  }
+   if (config.modelRequestIdentity != null) environment.DSH_DESKTOP_DISTRO_MODEL_REQUEST_IDENTITY = JSON.stringify(config.modelRequestIdentity)
+   if (config.disabledEntries?.length) environment.DSH_DESKTOP_DISTRO_DISABLED_ENTRIES = JSON.stringify(config.disabledEntries)
+   if (config.welcomeGate === 'none') environment.DSH_DESKTOP_DISTRO_WELCOME_GATE = 'none'
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index f63dfe7cfe50eb600997bdfde772b0ea6b74fa4d..a2bd79426b2a5cdefcc5549fd29d92fc1af73fdc 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -60,11 +60,13 @@ export function createElectronBuilderConfig(
+   const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
+   const protocolScheme = env.DSH_DESKTOP_DISTRO_PROTOCOL
+   const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
++  const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
+   const assetDir = env.DSH_DESKTOP_DISTRO_ASSET_DIR
+   const resourceAsset = name => assetDir === undefined
+     ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
+     : join(assetDir, 'resources', name)
+   const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
++  const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
+   const distroMetadata = {
+     ...(env.DSH_DESKTOP_DISTRO_WELCOME_GATE === 'none' ? { dshDesktopWelcomeGate: 'none' } : {}),
+     ...(copyrightLine === undefined ? {} : { dshDesktopCopyrightLine: copyrightLine }),
+-- 
+2.52.0.windows.1
+

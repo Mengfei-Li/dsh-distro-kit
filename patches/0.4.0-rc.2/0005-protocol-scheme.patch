@@ -1,0 +1,173 @@
+From 448de3519ce54d6e7609fa4d2176379769c9279d Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:07:44 +0000
+Subject: [PATCH] kit(protocol-scheme): configure the external open link
+
+Share the validated scheme between electron-builder registration, Electron registration and open-link handling. Keep the default registration and normal upstream second-instance focus handling. The internal browser protocol and IPC keys remain upstream-owned.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index f36990475ada653d0cd03e3472a536c6573135ca..20166c632cdd3826ecd8ea26c10450425f18b5e2 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -57,7 +57,8 @@ const validators = {
+   cliName: directoryName,
+   productName: filename,
+   displayName: filename,
+-  protocolScheme: matches(/^[a-z][a-z0-9+.-]*$/u),
++  protocolScheme: value => matches(/^[a-z][a-z0-9+.-]*$/u)(value)
++    && !['dsh-app', 'http', 'https', 'file', 'data', 'javascript'].includes(value),
+   artifactPrefix: matches(token),
+   assetDir(value, key, root) {
+     const path = location(key, value, root, true)
+@@ -137,6 +138,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
++  if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 177fe3af46043f5e51e09c0cc0203a8ab27966e5..74fb2015fda44bd38f95f12448b01fe77736fc8e 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -57,7 +57,9 @@ export function createElectronBuilderConfig(
+   const cliName = env.DSH_DESKTOP_DISTRO_CLI_NAME
+   const productName = env.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+   const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
++  const protocolScheme = env.DSH_DESKTOP_DISTRO_PROTOCOL
+   const distroMetadata = {
++    ...(protocolScheme === undefined ? {} : { dshDesktopProtocolScheme: protocolScheme }),
+     ...(displayName === 'DeepSeek Harness' ? {} : { dshDesktopDisplayName: displayName }),
+     ...(cliName === undefined ? {} : { dshDesktopCliName: cliName }),
+     ...(dataName === undefined ? {} : { name: dataName, dshDesktopDataName: dataName }),
+@@ -124,7 +126,7 @@ export function createElectronBuilderConfig(
+   const packaged = resolveDesktopBuildCommit(env)
+   return {
+     appId,
+-    protocols: [{ name: displayName, schemes: ['dsh'] }],
++    protocols: [{ name: displayName, schemes: [protocolScheme ?? 'dsh'] }],
+     extraMetadata: {
+       dshDesktopAppId: appId,
+       ...distroMetadata,
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index a981e2d88229ffc5845d3df4fee06c117d7c286a..9c9fbd763f5ff44a49f99396abf28fa6be5bc130 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -78,11 +78,17 @@ import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
+ import { DesktopTray } from './tray.ts'
+ import { DesktopBackgroundNotice } from './background-notice.ts'
+ 
+-const distro: { dshDesktopDataName?: string; dshDesktopCliName?: string; dshDesktopDisplayName?: string } = app.isPackaged
+-  ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
++const distro: {
++  dshDesktopDataName?: string
++  dshDesktopCliName?: string
++  dshDesktopDisplayName?: string
++  dshDesktopProtocolScheme?: string
++} = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
+ const distroDataName = distro.dshDesktopDataName
+ const cliName = distro.dshDesktopCliName
+ const displayName = distro.dshDesktopDisplayName
++const protocolScheme = distro.dshDesktopProtocolScheme ?? 'dsh'
++const opensDesktop = (url: string): boolean => url === `${protocolScheme}://open` || url === `${protocolScheme}://open/`
+ if (distroDataName !== undefined) {
+   const explicitUserData = app.commandLine.getSwitchValue('user-data-dir')
+   const userData = explicitUserData ? resolve(explicitUserData) : join(app.getPath('appData'), distroDataName)
+@@ -1746,9 +1752,10 @@ async function main(): Promise<void> {
+     window.focus()
+   }
+ 
++  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(protocolScheme)
+   app.on('open-url', (event, url) => {
+     event.preventDefault()
+-    if (url === 'dsh://open' || url === 'dsh://open/') focusPrimaryWindow()
++    if (opensDesktop(url)) focusPrimaryWindow()
+   })
+ 
+   app.on('activate', (_event, hasVisibleWindows) => {
+@@ -1867,7 +1874,11 @@ async function main(): Promise<void> {
+ 
+ const launchIdentity = process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE
+   ? { appImagePath: process.env.APPIMAGE, appVersion: app.getVersion() } : undefined
+-const ownsDesktopInstance = claimDesktopSingleInstance(app, (data) => {
++const ownsDesktopInstance = claimDesktopSingleInstance(app, (data, argv) => {
++  if (distro.dshDesktopProtocolScheme !== undefined && argv !== undefined) {
++    const links = argv.slice(1).filter(arg => /^[a-z][a-z0-9+.-]*:\/\//iu.test(arg))
++    if (links.length !== 0 && !links.some(opensDesktop)) return
++  }
+   if (!launchIdentity || !data || !canMoveImage()) {
+     focusPrimaryWindow(true)
+     return
+diff --git a/apps/desktop/src/single-instance.ts b/apps/desktop/src/single-instance.ts
+index 8121f13ad3836f44d6b2f9d44891d68653defbe2..b87a57609c5e30533ab24daa70b7c844e0701815 100644
+--- a/apps/desktop/src/single-instance.ts
++++ b/apps/desktop/src/single-instance.ts
+@@ -16,13 +16,13 @@ export interface DesktopSingleInstanceApplication {
+  */
+ export function claimDesktopSingleInstance(
+   application: DesktopSingleInstanceApplication,
+-  focusOwner: (data: unknown) => void,
++  focusOwner: (data: unknown, argv?: readonly string[]) => void,
+   launch?: Record<string, string>,
+ ): boolean {
+   if (!(launch ? application.requestSingleInstanceLock(launch) : application.requestSingleInstanceLock())) {
+     application.quit()
+     return false
+   }
+-  application.on('second-instance', (_event, _argv, _cwd, data) => { focusOwner(data) })
++  application.on('second-instance', (_event, argv, _cwd, data) => { focusOwner(data, argv) })
+   return true
+ }
+diff --git a/apps/desktop/tests/main-startup.spec.ts b/apps/desktop/tests/main-startup.spec.ts
+index 9834dd9cf657db7519d8ee351a103b54a89c278b..1b7aeff077a59992da3331ac8c936305352543bb 100644
+--- a/apps/desktop/tests/main-startup.spec.ts
++++ b/apps/desktop/tests/main-startup.spec.ts
+@@ -367,6 +367,14 @@ vi.mock('../src/background-notice.ts', () => ({ DesktopBackgroundNotice: class {
+   readonly close = harness.backgroundNotice.close
+   readonly dispose = harness.backgroundNotice.dispose
+ } }))
++const distroMetadata = vi.hoisted(() => ({ protocolScheme: undefined as string | undefined }))
++vi.mock('node:fs', async (importOriginal) => {
++  const original = await importOriginal<typeof import('node:fs')>()
++  return { ...original, readFileSync: (path: Parameters<typeof original.readFileSync>[0], encoding?: 'utf8') => {
++    if (path === join('desktop-test-app', 'package.json')) return JSON.stringify({ dshDesktopProtocolScheme: distroMetadata.protocolScheme })
++    return encoding === undefined ? original.readFileSync(path) : original.readFileSync(path, encoding)
++  } }
++})
+ vi.mock('node:fs/promises', async (importOriginal) => {
+   const original = await importOriginal<typeof import('node:fs/promises')>()
+   return { ...original, readFile: vi.fn((path: Parameters<typeof original.readFile>[0], encoding?: 'utf8') => {
+@@ -504,6 +512,7 @@ beforeEach(() => {
+   testAuth.login.mockResolvedValue('cancelled')
+   vi.useFakeTimers()
+   harness.reset()
++  distroMetadata.protocolScheme = undefined
+   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
+   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
+   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
+@@ -1854,6 +1863,21 @@ describe('desktop main startup', () => {
+     expect(replacement.setAlwaysOnTop).not.toHaveBeenCalled()
+   })
+ 
++  it('registers and accepts only the configured external desktop link', async () => {
++    distroMetadata.protocolScheme = 'acme-kit'
++    await readyWorkspace()
++    const window = harness.windows[0]!
++    window.focus.mockClear()
++    expect(harness.app.setAsDefaultProtocolClient).toHaveBeenCalledWith('acme-kit')
++    harness.app.emit('second-instance', {}, ['desktop', 'dsh://open'])
++    harness.app.emit('open-url', { preventDefault: vi.fn() }, 'acme-kit://wrong')
++    expect(window.focus).not.toHaveBeenCalled()
++    harness.app.emit('second-instance', {}, ['desktop', 'acme-kit://open'])
++    expect(window.focus).toHaveBeenCalledOnce()
++    harness.app.emit('open-url', { preventDefault: vi.fn() }, 'acme-kit://open/')
++    expect(window.focus).toHaveBeenCalledTimes(2)
++  })
++
+   it.each([
+     ['win32', 'zh-CN'], ['win32', 'en-US'], ['darwin', 'zh-CN'], ['darwin', 'en-US'],
+   ] as const)('records the restart confirmation on %s in %s', async (platform, language) => {
+-- 
+2.52.0.windows.1
+

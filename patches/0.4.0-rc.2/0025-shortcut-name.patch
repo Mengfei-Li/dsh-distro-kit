@@ -1,0 +1,44 @@
+From b0965d785e627fbb7689958cb7962ade4d4f2928 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:07:49 +0000
+Subject: [PATCH] kit(shortcut-name): support independent Windows shortcut and
+ uninstall labels
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index f87c473860d8be27bb7d7e16d9079f7500321676..c20f9dacc956bff838c84ae51effa58d3d035578 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -61,6 +61,7 @@ const validators = {
+   productVersion: value => matches(/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/u)(value)
+     && value.split('.').every(part => Number(part) <= 65535),
+   displayName: filename,
++  shortcutName: filename,
+   protocolScheme: value => matches(/^[a-z][a-z0-9+.-]*$/u)(value)
+     && !['dsh-app', 'http', 'https', 'file', 'data', 'javascript'].includes(value),
+   artifactPrefix: matches(token),
+@@ -152,6 +153,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
+   if (config.productVersion !== undefined) environment.DSH_DESKTOP_DISTRO_PRODUCT_VERSION = config.productVersion
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
++  if (config.shortcutName !== undefined) environment.DSH_DESKTOP_DISTRO_SHORTCUT_NAME = config.shortcutName
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+   if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 64ca9ef6eda4bef52a246e25e5dc2142de47e130..2e95d5d093e11af6f322975cb78d874c81660844 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -306,7 +306,8 @@ export function createElectronBuilderConfig(
+       target: ['AppImage'],
+     },
+     nsis: {
+-      uninstallDisplayName: env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? '${productName}',
++      ...(env.DSH_DESKTOP_DISTRO_SHORTCUT_NAME === undefined ? {} : { shortcutName: env.DSH_DESKTOP_DISTRO_SHORTCUT_NAME }),
++      uninstallDisplayName: env.DSH_DESKTOP_DISTRO_SHORTCUT_NAME ?? env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? '${productName}',
+       installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
+-- 
+2.52.0.windows.1
+

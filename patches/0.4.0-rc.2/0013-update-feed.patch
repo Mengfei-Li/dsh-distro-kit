@@ -1,0 +1,204 @@
+From 28752b55e7d47cb7951bdcc2cbcd28487d81a852 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 03:28:57 +0000
+Subject: [PATCH] kit(update-feed): make distribution updater feeds opt-in
+
+Keep upstream feed resolution for the unchanged configuration, suppress feed artifacts and release records when disabled, and build target-specific URLs for custom feeds. Preserve signed local installers and the macOS signing and notarization steps.
+
+diff --git a/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts b/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
+index c83d73f792a96a708950afbbb9bfc0da550fc4a2..5a3c698d0befb88d874938fe113013684d04efd7 100644
+--- a/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
++++ b/apps/desktop-publisher/src/desktop-auto-update-environment.d.mts
+@@ -93,6 +93,13 @@ export function resolveDesktopAutoUpdateConfig(
+   arch: string,
+ ): DesktopAutoUpdateConfig
+ 
++/** Resolve the feed used to package the application, or omit updater artifacts. */
++export function resolveDesktopPackageUpdateConfig(
++  env: NodeJS.ProcessEnv,
++  platform: NodeJS.Platform,
++  arch: string,
++): Pick<DesktopAutoUpdateConfig, 'publicUrl' | 'channel'> | undefined
++
+ /**
+  * Resolve the public updater URL and private COS destination for one upload target.
+  * @param env - Upload environment.
+diff --git a/apps/desktop-publisher/src/desktop-auto-update-environment.mjs b/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
+index 3e7552e6aef44578158a01c25e8f5866559661a9..b9bb387c4c25a7d18bc012558d41c8b54fc222ab 100644
+--- a/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
++++ b/apps/desktop-publisher/src/desktop-auto-update-environment.mjs
+@@ -193,6 +193,18 @@ export function resolveDesktopAutoUpdateConfig(env, platform, arch) {
+   }
+ }
+ 
++/** @type {typeof import('./desktop-auto-update-environment.mjs').resolveDesktopPackageUpdateConfig} */
++export function resolveDesktopPackageUpdateConfig(env, platform, arch) {
++  const feed = env.DSH_DESKTOP_DISTRO_UPDATE_FEED
++  if (feed === undefined) return resolveDesktopAutoUpdateConfig(env, platform, arch)
++  if (feed === 'off') return undefined
++  const { baseUrl, channel } = JSON.parse(feed)
++  const target = resolveDesktopAutoUpdateTarget(platform, arch)
++  const url = new URL(baseUrl)
++  url.pathname = `${url.pathname.replace(/\/+$/u, '')}/${target}/`
++  return { publicUrl: url.href, channel }
++}
++
+ /**
+  * Resolve the public updater URL and private COS destination for one upload target.
+  * @param {NodeJS.ProcessEnv} env - Upload environment.
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index d550e7fe39133d236ccb3c35d609d110c9847bb4..9c766ee927bc55765b92f0ff4be42057a33dd556 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -150,6 +150,13 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.disabledEntries?.length) environment.DSH_DESKTOP_DISTRO_DISABLED_ENTRIES = JSON.stringify(config.disabledEntries)
+   if (config.welcomeGate === 'none') environment.DSH_DESKTOP_DISTRO_WELCOME_GATE = 'none'
+   if (config.disableOfficialReporting === true) environment.DSH_DESKTOP_DISTRO_DISABLE_REPORTING = '1'
++  const active = config.appId != null || config.updateFeed != null || config.mandatoryUpdatePolicy != null
++    || config.unsignedLabel != null || (config.preinstalledBundles?.length ?? 0) > 0
++    || Object.keys(environment).some(name => name.startsWith(PREFIX))
++  if (active && config.updateFeed !== 'official') {
++    environment.DSH_DESKTOP_DISTRO_UPDATE_FEED = config.updateFeed == null || config.updateFeed === 'off'
++      ? 'off' : JSON.stringify(config.updateFeed)
++  }
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/desktop-package-environment.mjs b/apps/desktop/scripts/desktop-package-environment.mjs
+index 707edb7230ebecd04fec3358984cf412bfba8906..8231bb8e58af7031344866e80672288cf6df8237 100644
+--- a/apps/desktop/scripts/desktop-package-environment.mjs
++++ b/apps/desktop/scripts/desktop-package-environment.mjs
+@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ import { readDesktopPackageSettings as readSettings } from './desktop-file-settings.mjs'
+ import { resolveDesktopAppId, resolveMacOSNotarizationEnvironment, resolveMacOSSigningEnvironment, resolveNpmRegistry } from './desktop-release-environment.mjs'
+-import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
++import { resolveDesktopPackageUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { createWindowsTokenSigner } from './windows-sign.mjs'
+ import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
+ import { validateMacOSSignatureCacheDirectory } from './macos-signature-cache-directory.mjs'
+@@ -138,7 +138,7 @@ export function validateDesktopPackageEnvironment(environment, target, options =
+   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
+   else resolveWindowsPackageSettings(environment)
+   if (options.unsigned) return
+-  if (!options.prepareOnly) resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
++  if (!options.prepareOnly) resolveDesktopPackageUpdateConfig(environment, target.platform, target.arch)
+   if (target.platform === 'win32') {
+     if (!options.prepareOnly) createWindowsTokenSigner({
+       certificateFile: environment.DSH_DESKTOP_WINDOWS_CER_FILE,
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 5a39ae40e89087b78897e75fc4d25f6fe8f714ef..b9be15be6ddcf2f64c152989cb2b7bbac27b0f8e 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -23,7 +23,7 @@ import {
+   scrubWindowsSigningEnvironment,
+ } from './windows-sign.mjs'
+ import {
+-  resolveDesktopAutoUpdateConfig,
++  resolveDesktopPackageUpdateConfig,
+   resolveDesktopUpdateChannel,
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
+@@ -126,7 +126,7 @@ export function createElectronBuilderConfig(
+   if (windowsSigner !== undefined) {
+     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
+   }
+-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
++  const update = unsigned ? undefined : resolveDesktopPackageUpdateConfig(env, resolvedPlatform, resolvedArch)
+   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
+   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
+   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
+@@ -217,7 +217,7 @@ export function createElectronBuilderConfig(
+       // Prepared runtime files retain their signatures; PAK resources are sealed by their enclosing bundle.
+       signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '\\.pak$'],
+       notarize: !unsigned && !skipNotarization,
+-      target: unsigned ? ['dmg'] : ['dmg', 'zip'],
++      target: unsigned || update === undefined ? ['dmg'] : ['dmg', 'zip'],
+     },
+     dmg: {
+       format: 'ULMO',
+@@ -309,7 +309,7 @@ export function createElectronBuilderConfig(
+       allowElevation: false,
+       allowToChangeInstallationDirectory: false,
+       installerLanguages: readInstallerLocales().map(locale => locale.id),
+-      differentialPackage: true,
++      differentialPackage: env.DSH_DESKTOP_DISTRO_UPDATE_FEED !== 'off',
+     },
+     detectUpdateChannel: false,
+     publish: update === undefined ? null : [{ provider: 'generic', url: update.publicUrl, channel: update.channel }],
+diff --git a/apps/desktop/scripts/package-macos.ts b/apps/desktop/scripts/package-macos.ts
+index 3c3cdd9e76528deff71aacfc824b23a278f5619b..3b73366928e3cb414d8602ce62515e320cd6750b 100644
+--- a/apps/desktop/scripts/package-macos.ts
++++ b/apps/desktop/scripts/package-macos.ts
+@@ -13,7 +13,7 @@ import {
+ } from './desktop-release-environment.mjs'
+ import {
+   desktopUpdateMetadataFilename,
+-  resolveDesktopAutoUpdateConfig,
++  resolveDesktopPackageUpdateConfig,
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { verifyMacOSAppUpdateConfig } from './macos-app-update-config.mjs'
+ import { verifyMacOSNotarizedApplication, verifyMacOSSignature } from './verify-macos-signature.mjs'
+@@ -78,14 +78,26 @@ export async function packageMacOSArtifacts(
+   const secrets = Object.entries(environment).filter(([name]) => /KEY|SECRET|TOKEN|PASSWORD|APPLE_ID/iu.test(name)).map(([, value]) => value ?? '')
+   const expected = resolveMacOSSigningEnvironment(environment)
+   const credentials = resolveMacOSNotarizationEnvironment(environment)
+-  const update = resolveDesktopAutoUpdateConfig(environment, 'darwin', arch)
++  const update = resolveDesktopPackageUpdateConfig(environment, 'darwin', arch)
+   const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', `${desktopProductFilename(environment, 'darwin')}.app`)
+   const root = await mkdtemp(join(dirname(artifactsRoot), 'notarization-'))
+   const zipApp = join(root, 'zip', basename(appPath))
+   const dmgApp = join(root, 'dmg', basename(appPath))
+   const zipOutput = join(root, 'zip-artifacts')
+   const dmgOutput = join(root, 'dmg-artifacts')
++  const base = `${desktopArtifactPrefix(environment)}-${version}-mac-${arch}`
+   try {
++    if (update === undefined) {
++      apple.verifySignature(appPath, expected)
++      await apple.notarize({ appPath, ...credentials })
++      apple.verifyNotarization(appPath, expected)
++      await timed('DMG creation and notarization', () => build({ format: 'dmg', appPath, output: dmgOutput }), secrets)
++      const file = join(dmgOutput, `${base}.dmg`)
++      const details = await stat(file)
++      if (!details.isFile() || details.size === 0) throw new Error(`desktop macOS packaging: missing or empty artifact ${file}`)
++      await rename(file, join(artifactsRoot, basename(file)))
++      return
++    }
+     await verifyMacOSAppUpdateConfig(appPath, update)
+     await apple.copyApp(appPath, zipApp)
+     await apple.copyApp(appPath, dmgApp)
+@@ -111,7 +123,6 @@ export async function packageMacOSArtifacts(
+     await verifyMacOSAppUpdateConfig(dmgApp, update)
+     apple.verifySignature(zipApp, expected)
+     apple.verifySignature(dmgApp, expected)
+-    const base = `${desktopArtifactPrefix(environment)}-${version}-mac-${arch}`
+     const artifacts = [
+       [dmgOutput, `${base}.dmg`],
+       [zipOutput, `${base}.zip`],
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index 21ea2284ca2ae85ee297057620138b9c5736c7dc..162404fb9635b3ded607728a3afc66a4b3390973 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -596,7 +596,8 @@ export async function packageTarget(
+     if (target.platform === 'darwin' && invocation.skipNotarization && !invocation.directory) {
+       await execute(desktopElectronBuilderArguments(target, true), electronBuilderEnv)
+       const appPath = join(artifactsRoot, target.arch === 'arm64' ? 'mac-arm64' : 'mac', `${desktopProductFilename(environment, 'darwin')}.app`)
+-      for (const format of ['dmg', 'zip'] as const) {
++      const formats = environment.DSH_DESKTOP_DISTRO_UPDATE_FEED === 'off' ? ['dmg'] as const : ['dmg', 'zip'] as const
++      for (const format of formats) {
+         await buildMacArtifact({ format, appPath, output: artifactsRoot })
+       }
+     } else {
+@@ -605,7 +606,8 @@ export async function packageTarget(
+     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',
+       ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
+   }
+-  if (!invocation.directory && !invocation.unsigned && !invocation.skipNotarization) {
++  if (!invocation.directory && !invocation.unsigned && !invocation.skipNotarization
++    && environment.DSH_DESKTOP_DISTRO_UPDATE_FEED === undefined) {
+     writeReleaseRecord(target, electronBuilderEnv, buildPaths.artifacts)
+   }
+   if (journal) recordPackagingEvent(journal, { type: 'artifacts', directory: artifactsRoot })
+-- 
+2.52.0.windows.1
+

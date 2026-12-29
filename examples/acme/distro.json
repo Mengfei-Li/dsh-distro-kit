@@ -1,0 +1,33 @@
+{
+  "$schema": "../../distro.schema.json",
+  "$comment": "Acme is a fictional example. Replace these names and graphics before publishing.",
+  "appId": "org.example.acme.desktop",
+  "dataName": "acme-desktop",
+  "cliName": "acme",
+  "productName": "Acme Desktop",
+  "productVersion": "2.0.0",
+  "displayName": "Acme Desktop",
+  "shortcutName": "Acme Workspace",
+  "companyName": "Acme Example",
+  "protocolScheme": "acme-desktop",
+  "artifactPrefix": "acme-desktop",
+  "assetDir": "assets",
+  "copyrightLine": "Copyright © 2026 Acme Example",
+  "modelRequestIdentity": {
+    "product": "acme-desktop",
+    "url": "https://acme.example.org/"
+  },
+  "brand": {
+    "logo": "assets/resources/icon-windows.png",
+    "name": "Acme Desktop",
+    "slogan": "Your workspace"
+  },
+  "importFrom": {
+    "source": "${LOCALAPPDATA}/Acme Example Legacy",
+    "module": "import-example.mjs"
+  },
+  "welcomeGate": "none",
+  "disableOfficialReporting": true,
+  "updateFeed": "off",
+  "mandatoryUpdatePolicy": "off"
+}

@@ -1,0 +1,122 @@
+From f6f50c30a110e21063665abced59b9e604c0bcd5 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:32:05 +0000
+Subject: [PATCH] kit(model-attribution): apply the distribution model user
+ agent
+
+Validate public header values at the packaging entry and write them into the staged LLM package manifest for both Host and CLI. The shared resolver keeps the official identity fallback, package version, and launcher suffix.
+
+Make the packaged CLI smoke use the selected distro home inside its isolated fixture; the upstream fixture layout is unchanged for default builds.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 90bd3444028fba632a82268df9d43be8c90f130a..cf868aaac10a7534bdc01e2eeca910b610354aa1 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -67,7 +67,10 @@ const validators = {
+   },
+   copyrightLine: string,
+   modelRequestIdentity(value, key) {
+-    fields(key, value, { product: matches(token), url: https })
++    fields(key, value, {
++      product: matches(token),
++      url: url => https(url) && url.startsWith('https://') && /^[\x21-\x7e]+$/u.test(url) && !/[()\\]/u.test(url),
++    })
+     return true
+   },
+   welcomeGate: value => value === 'official' || value === 'none',
+@@ -142,6 +145,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
+   if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
+   if (config.copyrightLine != null) environment.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE = config.copyrightLine
++  if (config.modelRequestIdentity != null) environment.DSH_DESKTOP_DISTRO_MODEL_REQUEST_IDENTITY = JSON.stringify(config.modelRequestIdentity)
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/prepare-dsh.ts b/apps/desktop/scripts/prepare-dsh.ts
+index ab38e47aa3a2e14709bea71eafed9937d80b7c9d..612713e5bc9dd0940831f0e42b5309ba7e013f4d 100644
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -170,6 +170,13 @@ async function main(): Promise<void> {
+         }, join(DSH_OUTPUT_ROOT, 'node_modules', 'sharp'), BUILD_PATHS.downloads)
+       }
+     })
++    const modelIdentity = process.env.DSH_DESKTOP_DISTRO_MODEL_REQUEST_IDENTITY
++    if (modelIdentity !== undefined) {
++      const llmManifest = join(DSH_OUTPUT_ROOT, 'node_modules', '@deepseek-ai', 'dsh-llm', 'package.json')
++      const manifest = JSON.parse(readFileSync(llmManifest, 'utf8'))
++      manifest.dshModelRequestIdentity = JSON.parse(modelIdentity)
++      writeFileSync(llmManifest, `${JSON.stringify(manifest, undefined, 2)}\n`)
++    }
+     writeFileSync(join(DSH_OUTPUT_ROOT, 'package.json'), `${JSON.stringify({
+       name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: release.version, type: 'module',
+       dependencies: Object.fromEntries(packageSet.packages.map(entry => [entry.name, entry.version])),
+diff --git a/apps/desktop/scripts/smoke-runtime.ts b/apps/desktop/scripts/smoke-runtime.ts
+index 175aa3e985d2823800c3c9ea3867885cb90fab6f..d57012dd537d7216902b71cbf6c4a3090dfa38e5 100644
+--- a/apps/desktop/scripts/smoke-runtime.ts
++++ b/apps/desktop/scripts/smoke-runtime.ts
+@@ -39,10 +39,12 @@ export async function smokeDesktopRuntime(
+   root: string, node: string, runtime: DesktopRuntimeDescriptor, environment: NodeJS.ProcessEnv, resourcesRuntime: string,
+ ): Promise<void> {
+   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
+-  const profile = join(home, 'profiles', 'desktop')
++  const dataName = environment.DSH_DESKTOP_DISTRO_DATA_NAME
++  const harnessHome = dataName === undefined ? home : join(home, `.${dataName}`)
++  const profile = join(harnessHome, 'profiles', 'desktop')
+   const hostEnvironment = {
+     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !/^(?:npm|pnpm|corepack)_/iu.test(name))),
+-    DSH_HOME: home, HOME: home, USERPROFILE: home,
++    DSH_HOME: harnessHome, HOME: home, USERPROFILE: home,
+     XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_STATE_HOME: home,
+     APPDATA: home, LOCALAPPDATA: home,
+     npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc'),
+diff --git a/packages/llm/llm/README.md b/packages/llm/llm/README.md
+index ffd139dc2bf787f6d24e99cf23549c2cfda10374..806d639e18c788c9a0438b9d393c3dc8696c3464 100644
+--- a/packages/llm/llm/README.md
++++ b/packages/llm/llm/README.md
+@@ -184,6 +184,7 @@ These limits define where this service stops and other packages or future work b
+ - **No retry execution, caching, or rate limiting ships in this service** — provider registration stores the retry policy, but a stream remains a single provider attempt; `@deepseek-ai/dsh-llm-retry` executes the policy at durable agent-step boundaries.
+ - **Only `attributionHeaders()` carries the `DSH_USER_AGENT_SUFFIX` token** — DeepSeek web search and web API plugins send their own fixed `User-Agent`, so the profile suffix does not reach those requests.
+ - **`GenerateOptions` sampling is `temperature`/`maxTokens`/`stop` only** — no `tool_choice`, `top_p`, or penalty fields; the vocabulary grows when a producer lands.
++- **Desktop distributions can override the model request User-Agent product and HTTPS homepage** through the staged package manifest.
+ - **Variants normally require a producer** — `prefill`, per-tool `strict`, block `cache` hints, and the `agent` message-source variant have no producer.
+ - **`BlockAssembler` handles core block kinds only** — a plugin-added block type whose stream is never closed by `block-end` makes `blocks()` throw.
+ - **`GenerateOptions.sessionId` is a locally-declared brand** — importing dsh-session's `SessionId` would create a dependency cycle.
+diff --git a/packages/llm/llm/src/attribution.ts b/packages/llm/llm/src/attribution.ts
+index 370d337182be3d2a4badf6f10dc217a9e8ee327f..b7f7262454991afe67e917333602422cc37233d1 100644
+--- a/packages/llm/llm/src/attribution.ts
++++ b/packages/llm/llm/src/attribution.ts
+@@ -13,7 +13,10 @@ import { createRequire } from 'node:module'
+ // User-Agent cannot drift from what is published (`./package.json` is an
+ // export of this package; the relative path resolves from both `src/` and
+ // the bundled `lib/`).
+-const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
++const { version, dshModelRequestIdentity } = createRequire(import.meta.url)('../package.json') as {
++  version: string
++  dshModelRequestIdentity?: Pick<AppIdentity, 'product' | 'url'>
++}
+ 
+ /**
+  * Static public application identity sent to LLM providers.
+@@ -51,16 +54,16 @@ function launchSuffix(): string | undefined {
+ }
+ 
+ /**
+- * The harness's own identity: the default every adapter sends. Its `suffix`
++ * The package identity: the default every adapter sends. Its `suffix`
+  * reads `DSH_USER_AGENT_SUFFIX`. Deployments
+  * that need a white-label identity pass their own {@link AppIdentity} to
+  * {@link attributionHeaders} — omission falls back to this default; nothing
+  * can suppress attribution entirely.
+  */
+ export const APP_IDENTITY: AppIdentity = {
+-  product: 'deepseek-harness',
++  product: dshModelRequestIdentity?.product ?? 'deepseek-harness',
+   version,
+-  url: 'https://github.com/deepseek-ai/deepseek-harness',
++  url: dshModelRequestIdentity?.url ?? 'https://github.com/deepseek-ai/deepseek-harness',
+   get suffix() { return launchSuffix() },
+ }
+ 
+-- 
+2.52.0.windows.1
+

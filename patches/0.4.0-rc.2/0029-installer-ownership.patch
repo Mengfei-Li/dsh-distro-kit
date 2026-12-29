@@ -1,0 +1,103 @@
+From 81758f067aca6f82b5cb11611f2bf2ee4b9b4b12 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:15:12 +0000
+Subject: [PATCH] kit(installer-ownership): retain user data and remove only
+ owned shortcuts
+
+
+diff --git a/apps/desktop/installer/uninstall-report.h b/apps/desktop/installer/uninstall-report.h
+index 32c685593d41bb8766461daab15a7d801990470d..7917420eb11001f3ea2a0ec6ee78bcfb65cabd14 100644
+--- a/apps/desktop/installer/uninstall-report.h
++++ b/apps/desktop/installer/uninstall-report.h
+@@ -260,6 +260,29 @@ extern "C" __declspec(dllexport) void __cdecl UninstallData(uninstall_report::Se
+     if (error && failures.empty()) uninstall_report::Add(*session, L"Remove data directory", path, error);
+     uninstall_report::Collect(*session, failures);
+ }
++extern "C" __declspec(dllexport) int __cdecl UninstallOwnsShortcut(LPCWSTR path, LPCWSTR executable) {
++    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return 0;
++    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
++    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return 0;
++    IShellLinkW* link = nullptr;
++    bool owned = false;
++    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
++        IPersistFile* persistence = nullptr;
++        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&persistence)))) {
++            WCHAR target[32768]{};
++            std::wstring shortcutTarget, expectedTarget;
++            owned = SUCCEEDED(persistence->Load(path, STGM_READ))
++                && link->GetPath(target, ARRAYSIZE(target), nullptr, SLGP_RAWPATH) == S_OK
++                && uninstall_data::Normalize(target, shortcutTarget)
++                && uninstall_data::Normalize(executable, expectedTarget)
++                && _wcsicmp(shortcutTarget.c_str(), expectedTarget.c_str()) == 0;
++            persistence->Release();
++        }
++        link->Release();
++    }
++    if (SUCCEEDED(initialized)) CoUninitialize();
++    return owned ? 1 : 0;
++}
+ extern "C" __declspec(dllexport) void __cdecl UninstallNote(uninstall_report::Session* session, LPCWSTR text) {
+     session->issues = true;
+     session->text += std::wstring(L"\r\n") + text + L"\r\n";
+diff --git a/apps/desktop/installer/uninstall.nsh b/apps/desktop/installer/uninstall.nsh
+index 4a20c5775bd0c8b54b2c2ee4431d17f82dd1e8e8..d8391d1ae4ccf0f23eb5801a169947ad074528a5 100644
+--- a/apps/desktop/installer/uninstall.nsh
++++ b/apps/desktop/installer/uninstall.nsh
+@@ -1,4 +1,4 @@
+-; Electron user data and updater downloads leave with the application; the Harness home is never touched.
++; A normal uninstall retains user data; explicit cleanup never touches the Harness home.
+ !include FileFunc.nsh
+ Var UnTarget
+ Var UnHome
+@@ -126,6 +126,11 @@ Function un.CleanData
+   ${IfNot} ${Errors}
+     Return
+   ${EndIf}
++  ClearErrors
++  ${GetOptions} $R0 "--delete-app-data" $R1
++  ${If} ${Errors}
++    Return
++  ${EndIf}
+   ; Only a DSH_HOME published as a Windows environment variable is visible here.
+   ReadEnvStr $UnHome DSH_HOME
+   ClearErrors
+diff --git a/apps/desktop/scripts/windows-directory-installer.mjs b/apps/desktop/scripts/windows-directory-installer.mjs
+index 39d90fb0d3fac4718b4098cf9c33c12019bf5201..5e1c8d2a165c3ce67481665ee15da88f80cacf54 100644
+--- a/apps/desktop/scripts/windows-directory-installer.mjs
++++ b/apps/desktop/scripts/windows-directory-installer.mjs
+@@ -132,6 +132,19 @@ export function directoryUninstaller(source) {
+   const end = normalized.indexOf('  DeleteRegKey SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}"', start)
+   if (start < 0 || end < 0) throw new Error('NSIS uninstaller data removal template changed')
+   normalized = normalized.slice(0, start) + normalized.slice(end)
++  for (const link of ['$oldDesktopLink', '$oldStartMenuLink']) {
++    const shortcut = normalized.indexOf(`      WinShell::UninstShortcut "${link}"`)
++    const deletion = `      Delete "${link}"`
++    const removed = normalized.indexOf(deletion, shortcut)
++    if (shortcut < 0 || removed < 0) throw new Error('NSIS uninstaller shortcut template changed')
++    normalized = normalized.slice(0, shortcut) + `      StrCpy $R1 1
++      \${IfNot} \${isUpdated}
++        System::Call '$PLUGINSDIR\\window-frame.dll::UninstallOwnsShortcut(w "${link}", w "$INSTDIR\\\${APP_EXECUTABLE_FILENAME}") i.r1 ?c'
++      \${EndIf}
++      \${If} $R1 == 1
++${normalized.slice(shortcut, removed + deletion.length)}
++      \${EndIf}` + normalized.slice(removed + deletion.length)
++  }
+   normalized = normalized.replaceAll(/^(\s*)(DeleteRegKey SHELL_CONTEXT "[^"]+"|Delete "\$old(?:Desktop|StartMenu)Link")$/gm, (_, indent, operation) =>
+     `${indent}ClearErrors\n${indent}${operation}\n${indent}\${If} \${Errors}\n${indent}  \${IfNot} \${isUpdated}\n${indent}    System::Call '$PLUGINSDIR\\window-frame.dll::UninstallNote(p $UnSession, w "[unverified] ${operation.replaceAll('"', '')}") ?c'\n${indent}  \${EndIf}\n${indent}\${EndIf}`)
+   return replaceOnce(normalized, 'RMDir /r $INSTDIR', 'RMDir /r "\\\\?\\$INSTDIR"')
+diff --git a/apps/desktop/tests/windows-uninstall-smoke.ps1 b/apps/desktop/tests/windows-uninstall-smoke.ps1
+index 25ca2e440774cba4f629df67c031e024a6cb22d8..ef7c1321f8561ad48acdda20e84607c02fc4c57c 100644
+--- a/apps/desktop/tests/windows-uninstall-smoke.ps1
++++ b/apps/desktop/tests/windows-uninstall-smoke.ps1
+@@ -222,7 +222,7 @@ try {
+             [IO.Directory]::Delete($installPath)
+         }
+         Wait-Exit
+-        $retained = $missingLocation -or $mode -in @('upgrade', 'replaced', 'self-copy')
++        $retained = $true
+         # A DSH_HOME inside the Electron directory protects that directory (and its scope) but not the other roots.
+         $userDataRetained = $retained -or $mode -in @('home-inside', 'home-slash-inside')
+         if ([IO.File]::ReadAllText((Join-Path $externalPath 'keep.txt')) -ne 'outside data root') { throw 'Cleanup followed a junction into a project' }
+-- 
+2.52.0.windows.1
+

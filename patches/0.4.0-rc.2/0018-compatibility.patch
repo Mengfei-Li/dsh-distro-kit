@@ -1,0 +1,43 @@
+From 3bcb63105a8d0d81e5c7578f0a493e3baf887bc5 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 18:36:42 +0000
+Subject: [PATCH] kit(compatibility): keep upstream protocol registration and
+ merge metadata once
+
+
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index a2bd79426b2a5cdefcc5549fd29d92fc1af73fdc..3bbd01c358bbd8b9487dced38ceee1d22dc22f6a 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -65,7 +65,6 @@ export function createElectronBuilderConfig(
+   const resourceAsset = name => assetDir === undefined
+     ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
+     : join(assetDir, 'resources', name)
+-  const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
+   const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
+   const distroMetadata = {
+     ...(env.DSH_DESKTOP_DISTRO_WELCOME_GATE === 'none' ? { dshDesktopWelcomeGate: 'none' } : {}),
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 6b0e9b53211e2be0c3350b22e24be060d028d168..d9c80e33e00d67a2742f39b6cf660cd80a48c8db 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -1730,7 +1730,7 @@ async function main(): Promise<void> {
+       console.warn('Could not register the Linux AppImage desktop entry. Check desktop-file-utils (update-desktop-database) and XDG data directory permissions.', error)
+     })
+     await appImageWork
+-  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient('dsh')
++  } else if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(protocolScheme)
+ 
+   focusPrimaryWindow = (secondLaunch = false) => {
+     if (quitting) return
+@@ -1759,7 +1759,6 @@ async function main(): Promise<void> {
+     window.focus()
+   }
+ 
+-  if (app.isPackaged || process.env.DSH_DESKTOP_DEV_APP === '1') app.setAsDefaultProtocolClient(protocolScheme)
+   app.on('open-url', (event, url) => {
+     event.preventDefault()
+     if (opensDesktop(url)) focusPrimaryWindow()
+-- 
+2.52.0.windows.1
+

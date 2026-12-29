@@ -1,0 +1,45 @@
+From 852133c104548f0a4d840d245781daf99e6be6aa Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 18:44:45 +0000
+Subject: [PATCH] kit(desktop-bundles): share the native desktop bundle list
+ with staging
+
+
+diff --git a/apps/desktop/scripts/prepare-dsh.ts b/apps/desktop/scripts/prepare-dsh.ts
+index 83946c494db3e19767d528d0f22e6059c7e8d90e..b81a4b8853e893c5025502b5925e634cdcfcbc9f 100644
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -9,7 +9,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+ import { tmpdir } from 'node:os'
+ import { delimiter, join, relative, resolve } from 'node:path'
+ import { desktopNodeEnvironment } from '../src/node-environment.ts'
+-import { createRuntimeProjectMetadata, DEFAULT_DESKTOP_BUNDLES } from '../src/project-manager.ts'
++import { createRuntimeProjectMetadata, DESKTOP_BUNDLES } from '../src/project-manager.ts'
+ import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
+ import { parseDesktopRelease, type DesktopRelease } from '../src/release.ts'
+ import {
+@@ -207,7 +207,7 @@ async function main(): Promise<void> {
+       name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: release.version, type: 'module',
+       dependencies: Object.fromEntries(packageSet.packages.map(entry => [entry.name, entry.version])),
+       ...(bundles.length === 0 ? {} : {
+-        dsh: { profile: { bundles: [...DEFAULT_DESKTOP_BUNDLES, ...bundles.map(bundle => bundle.name)] } },
++        dsh: { profile: { bundles: [...DESKTOP_BUNDLES, ...bundles.map(bundle => bundle.name)] } },
+       }),
+     }, undefined, 2)}\n`)
+     for (const file of DESKTOP_HOST_RUNTIME_FILES) {
+diff --git a/apps/desktop/src/project-manager.ts b/apps/desktop/src/project-manager.ts
+index 0e1021a35a4f08e268883230a70516c54126224f..64bae6b49c9def32804959197cd8c7961baf61a9 100644
+--- a/apps/desktop/src/project-manager.ts
++++ b/apps/desktop/src/project-manager.ts
+@@ -29,7 +29,7 @@ const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
+ const DSH_PACKAGE = '@deepseek-ai/dsh'
+ const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
+ const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
+-const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
++export const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
+ const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
+ function writeJson(path: string, value: unknown): void {
+   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
+-- 
+2.52.0.windows.1
+

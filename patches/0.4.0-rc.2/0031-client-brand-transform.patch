@@ -1,0 +1,37 @@
+From 143d368e93998bb41c67d69bc2b9c056ca130e7e Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:34:20 +0000
+Subject: [PATCH] kit(client-brand-transform): restrict the AST visitor to
+ string initializers
+
+
+diff --git a/packages/client/distro-copy.ts b/packages/client/distro-copy.ts
+index 4439c0d35de9d85304a0e2262932e592564e2bf9..ff37ffa77bfd0dbc88a950bce4d43be9dfe39ae4 100644
+--- a/packages/client/distro-copy.ts
++++ b/packages/client/distro-copy.ts
+@@ -23,9 +23,12 @@ export function distroClientCopy(environment: NodeJS.ProcessEnv) {
+         const output = new Rolldown.RolldownMagicString(code)
+         let changed = false
+         function visit(node: ts.Node) {
++          if (ts.isStringLiteralLike(node)) replaceInitializer(node)
++          node.forEachChild(visit)
++        }
++        function replaceInitializer(node: ts.StringLiteralLike) {
+           const parent = node.parent
+-          const initializer = ts.isPropertyAssignment(parent) || (cuaFirstUse && ts.isVariableDeclaration(parent))
+-          if (ts.isStringLiteralLike(node) && initializer && node === parent.initializer) {
++          if ((ts.isPropertyAssignment(parent) || (cuaFirstUse && ts.isVariableDeclaration(parent))) && node === parent.initializer) {
+             const key = parent.name.getText(source).replace(/^['"]|['"]$/gu, '')
+             // Runtime requirements and attribution continue identifying the actual base, SDK, and licensors.
+             if (!/copyright|licen[sc]e|^versionsBlockedDetail$/iu.test(key)) {
+@@ -37,7 +40,6 @@ export function distroClientCopy(environment: NodeJS.ProcessEnv) {
+               }
+             }
+           }
+-          node.forEachChild(visit)
+         }
+         visit(source)
+         return changed ? output : undefined
+-- 
+2.52.0.windows.1
+

@@ -1,0 +1,113 @@
+From 31a0d8736d6b376d9cb4e8732d4fb0f7e595713e Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 03:29:17 +0000
+Subject: [PATCH] kit(mandatory-update-policy): make the packaged mandatory
+ policy opt-in
+
+Use the selected desktop policy in preflight and builder metadata alike. Keep the original dotenv and authentication rules for official mode, and use anonymous authentication for a configured HTTPS origin.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 9c766ee927bc55765b92f0ff4be42057a33dd556..3bd098eef15091a8017a51e19b3230c33f362f3b 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -157,6 +157,10 @@ export function applyDesktopDistroEnvironment(selected) {
+     environment.DSH_DESKTOP_DISTRO_UPDATE_FEED = config.updateFeed == null || config.updateFeed === 'off'
+       ? 'off' : JSON.stringify(config.updateFeed)
+   }
++  if (active && config.mandatoryUpdatePolicy !== 'official') {
++    environment.DSH_DESKTOP_DISTRO_MANDATORY_UPDATE_POLICY = config.mandatoryUpdatePolicy == null || config.mandatoryUpdatePolicy === 'off'
++      ? 'off' : JSON.stringify(config.mandatoryUpdatePolicy)
++  }
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/desktop-package-environment.mjs b/apps/desktop/scripts/desktop-package-environment.mjs
+index 8231bb8e58af7031344866e80672288cf6df8237..bba6598492e405843d0fda8b0dcabbbb740a0a29 100644
+--- a/apps/desktop/scripts/desktop-package-environment.mjs
++++ b/apps/desktop/scripts/desktop-package-environment.mjs
+@@ -7,7 +7,7 @@ import { readDesktopPackageSettings as readSettings } from './desktop-file-setti
+ import { resolveDesktopAppId, resolveMacOSNotarizationEnvironment, resolveMacOSSigningEnvironment, resolveNpmRegistry } from './desktop-release-environment.mjs'
+ import { resolveDesktopPackageUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { createWindowsTokenSigner } from './windows-sign.mjs'
+-import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
++import { resolveDesktopPackagePolicy } from './desktop-policy-environment.mjs'
+ import { validateMacOSSignatureCacheDirectory } from './macos-signature-cache-directory.mjs'
+ import { resolveMacOSPackageSettings } from './macos-package-settings.mjs'
+ import { resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
+@@ -129,12 +129,12 @@ export function validateDesktopPackageEnvironment(environment, target, options =
+   resolveNpmRegistry(environment)
+   if (target.platform === 'linux') {
+     if (!options.unsigned) {
+-      resolveDesktopPolicyEnvironment(environment)
+-      resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
++      resolveDesktopPackagePolicy(environment)
++      resolveDesktopPackageUpdateConfig(environment, target.platform, target.arch)
+     }
+     return
+   }
+-  if (target.platform !== 'darwin' || !options.unsigned) resolveDesktopPolicyEnvironment(environment)
++  if (target.platform !== 'darwin' || !options.unsigned) resolveDesktopPackagePolicy(environment)
+   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
+   else resolveWindowsPackageSettings(environment)
+   if (options.unsigned) return
+diff --git a/apps/desktop/scripts/desktop-policy-environment.d.mts b/apps/desktop/scripts/desktop-policy-environment.d.mts
+index 7b2230a2776fafdb10b898a086718865b79c324c..85a244707d4fd0ea9663f569b01f8a2fd90fec4c 100644
+--- a/apps/desktop/scripts/desktop-policy-environment.d.mts
++++ b/apps/desktop/scripts/desktop-policy-environment.d.mts
+@@ -1,3 +1,8 @@
++/** Resolve packaged policy metadata when mandatory updates are enabled. */
++export function resolveDesktopPackagePolicy(
++  environment: NodeJS.ProcessEnv,
++): ReturnType<typeof resolveDesktopPolicyEnvironment> | undefined
++
+ /** Required deployment-selected metadata for mandatory-update policy requests. */
+ export interface DesktopPolicyEnvironment {
+   origin: string
+diff --git a/apps/desktop/scripts/desktop-policy-environment.mjs b/apps/desktop/scripts/desktop-policy-environment.mjs
+index dafaa417eabddfc9c09887b9a3c53e4f7b9cb1e2..1fa311507d43401e08a0db34b6f7195d8b8bd6e9 100644
+--- a/apps/desktop/scripts/desktop-policy-environment.mjs
++++ b/apps/desktop/scripts/desktop-policy-environment.mjs
+@@ -42,3 +42,18 @@ export function resolveDesktopPolicyEnvironment(environment) {
+     ...(deployment === 'test' ? { allowedAuthOrigins: authOrigins.map(value => origin(value, 'allowedAuthOrigins')) } : {}),
+     authentication: deployment === 'test' ? 'feishu-test' : 'anonymous' }
+ }
++
++/** @type {typeof import('./desktop-policy-environment.mjs').resolveDesktopPackagePolicy} */
++export function resolveDesktopPackagePolicy(environment) {
++  const policy = environment.DSH_DESKTOP_DISTRO_MANDATORY_UPDATE_POLICY
++  if (policy === undefined) return resolveDesktopPolicyEnvironment(environment)
++  if (policy === 'off') return undefined
++  const input = JSON.parse(policy)
++  const selected = origin(input.origin, 'mandatoryUpdatePolicy.origin')
++  const pages = input.allowedPageOrigins ?? [selected]
++  if (pages.length === 0) throw new Error('desktop distro: mandatoryUpdatePolicy.allowedPageOrigins must be nonempty')
++  return {
++    origin: selected, authentication: 'anonymous',
++    allowedPageOrigins: pages.map(value => origin(value, 'mandatoryUpdatePolicy.allowedPageOrigins')),
++  }
++}
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index b9be15be6ddcf2f64c152989cb2b7bbac27b0f8e..f63dfe7cfe50eb600997bdfde772b0ea6b74fa4d 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -28,7 +28,7 @@ import {
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
+ import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
+-import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
++import { resolveDesktopPackagePolicy } from './desktop-policy-environment.mjs'
+ import { desktopArtifactOutput, desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+ import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
+ import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+@@ -87,7 +87,7 @@ export function createElectronBuilderConfig(
+   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
+   const packagesMacOS = resolvedPlatform === 'darwin'
+   const packagesWindows = resolvedPlatform === 'win32'
+-  const policy = !packagesWindows && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
++  const policy = !packagesWindows && unsigned ? undefined : resolveDesktopPackagePolicy(env)
+   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
+   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
+   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
+-- 
+2.52.0.windows.1
+

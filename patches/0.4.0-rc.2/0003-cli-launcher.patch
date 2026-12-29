@@ -1,0 +1,422 @@
+From 1d11d2650d1036ca69cf23a4b039a7694e747d3f Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:03:06 +0000
+Subject: [PATCH] kit(cli-launcher): give the installed command its own
+ identity
+
+Thread the chosen CLI name through builder metadata, prepared launchers, command lookup, localized copy and command ownership. The official name keeps its launcher, receipt and registry key. Custom Windows workers also take the upstream mutex while updating the shared PATH.
+
+diff --git a/apps/desktop/scripts/command-path.ps1 b/apps/desktop/scripts/command-path.ps1
+index 3b4807cc92714b227ea486b2d794f5c10bcd1790..bafbadfbca3936b5d80814e8c33a1152e52c9b67 100644
+--- a/apps/desktop/scripts/command-path.ps1
++++ b/apps/desktop/scripts/command-path.ps1
+@@ -1,7 +1,7 @@
+ <# Per-user PATH ownership. The worker owns its mutex through registry publication. #>
+ function Invoke-DshCommandPath {
+     param([hashtable]$Request, [string]$EnvironmentKey, [string]$OwnerKey, [string]$MachinePath, [string]$MutexName,
+-        [string]$RemovedInstallation)
++        [string]$RemovedInstallation, [string]$PathMutexName)
+     $ErrorActionPreference = 'Stop'
+     function Fail([string]$Code, [string]$Message) {
+         $error = [InvalidOperationException]::new($Message)
+@@ -18,6 +18,9 @@ function Invoke-DshCommandPath {
+             return $expanded
+         }
+     }
++    $cliName = if ($Request.cliName) { [string]$Request.cliName } else { 'dsh' }
++    if ($cliName -cnotmatch '^[a-z0-9]+(?:[-_][a-z0-9]+)*$') { Fail 'EINVAL' 'Invalid command name.' }
++    $launcher = "$cliName.cmd"
+     $directory = [string]$Request.directory
+     if (-not [IO.Path]::IsPathRooted($directory) -or $directory.Contains(';') -or $directory.Contains([char]0)) {
+         Fail 'EUNSUPPORTED' 'The command directory cannot be represented in PATH.'
+@@ -26,7 +29,15 @@ function Invoke-DshCommandPath {
+     if ($Request.operation -notin @('inspect','install','remove')) { Fail 'EINVAL' 'Unknown command operation.' }
+     $mutex = [Threading.Mutex]::new($false, $MutexName)
+     $locked = $false
++    $pathLock = $null
++    $pathLocked = $false
+     try {
++        # Every edition changes the same user PATH, so serialize its publication with the official worker.
++        if ($PathMutexName) {
++            $pathLock = [Threading.Mutex]::new($false, $PathMutexName)
++            try { $pathLocked = $pathLock.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $pathLocked = $true }
++            if (-not $pathLocked) { Fail 'EBUSY' 'Another command-management operation is running.' }
++        }
+         try { $locked = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+         if (-not $locked) { Fail 'EBUSY' 'Another command-management operation is running.' }
+         $environment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($EnvironmentKey)
+@@ -76,7 +87,7 @@ function Invoke-DshCommandPath {
+             }
+         }
+         if ($Request.operation -eq 'install') {
+-            if (-not (Test-Path -LiteralPath (Join-Path $directory 'dsh.cmd') -PathType Leaf)) { Fail 'ENOENT' 'The installed launcher is unavailable.' }
++            if (-not (Test-Path -LiteralPath (Join-Path $directory $launcher) -PathType Leaf)) { Fail 'ENOENT' 'The installed launcher is unavailable.' }
+             $next = (@($directory) + $kept) -join ';'
+             $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($EnvironmentKey)
+             $owner = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($OwnerKey)
+@@ -114,7 +125,7 @@ function Invoke-DshCommandPath {
+             $extensions = if ($env:PATHEXT) { @($env:PATHEXT.Split(';')) } else { @('.com','.exe','.bat','.cmd') }
+             foreach ($extension in (@('.ps1') + $extensions)) {
+                 try {
+-                    $candidate = Join-Path $path ('dsh' + $extension)
++                    $candidate = Join-Path $path ($cliName + $extension)
+                     if (Test-Path -LiteralPath $candidate -PathType Leaf) { $active = $candidate; break }
+                 } catch {
+                     # Invalid or unavailable PATH candidates do not prevent checking later entries.
+@@ -124,10 +135,12 @@ function Invoke-DshCommandPath {
+             if ($active) { break }
+         }
+         $onPath = @(([string]$raw).Split(';') | Where-Object { (Comparable $_) -eq $current }).Count -gt 0
+-        return [ordered]@{ fingerprint=$fingerprint; directory=$directory; ownedDirectory=$owned; managed=([bool]$owned -and (Comparable ([string]$owned)) -eq $current); activeCommand=$active; available=($onPath -and (Test-Path -LiteralPath (Join-Path $directory 'dsh.cmd') -PathType Leaf)) }
++        return [ordered]@{ fingerprint=$fingerprint; directory=$directory; ownedDirectory=$owned; managed=([bool]$owned -and (Comparable ([string]$owned)) -eq $current); activeCommand=$active; available=($onPath -and (Test-Path -LiteralPath (Join-Path $directory $launcher) -PathType Leaf)) }
+     } finally {
+         if ($locked) { $mutex.ReleaseMutex() }
+         $mutex.Dispose()
++        if ($pathLocked) { $pathLock.ReleaseMutex() }
++        if ($null -ne $pathLock) { $pathLock.Dispose() }
+     }
+ }
+ 
+@@ -150,12 +163,18 @@ if ($MyInvocation.InvocationName -ne '.') {
+     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+     try {
+         $inputValue = [Console]::In.ReadToEnd() | ConvertFrom-Json
+-        $request = @{ operation=$inputValue.operation; directory=$inputValue.directory; expected=$inputValue.expected }
++        $request = @{ operation=$inputValue.operation; directory=$inputValue.directory; expected=$inputValue.expected; cliName=$inputValue.cliName }
+         $machine = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+         try { $machinePath = [string]$machine.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+         finally { $machine.Dispose() }
+         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+-        $state = Invoke-DshCommandPath -Request $request -EnvironmentKey 'Environment' -OwnerKey 'Software\DeepSeekHarness\Command' -MachinePath $machinePath -MutexName ('Global\DeepSeekHarness.Command.' + $sid)
++        $sharedMutex = 'Global\DeepSeekHarness.Command.' + $sid
++        $options = @{ OwnerKey='Software\DeepSeekHarness\Command'; MutexName=$sharedMutex }
++        if ($request.cliName -and $request.cliName -cne 'dsh') {
++            if ($request.cliName -cnotmatch '^[a-z0-9]+(?:[-_][a-z0-9]+)*$') { throw 'Invalid command name.' }
++            $options = @{ OwnerKey="Software\DeepSeekHarness\Commands\$($request.cliName)"; MutexName="$sharedMutex.$($request.cliName)"; PathMutexName=$sharedMutex }
++        }
++        $state = Invoke-DshCommandPath @options -Request $request -EnvironmentKey 'Environment' -MachinePath $machinePath
+         if ($request.operation -ne 'inspect') {
+             Send-DshCommandEnvironmentChange
+         }
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index d9a6e9470f4fd8dbd3a7ed39994044006ce12865..add46443b16b9cb41459ad955600b671517a1eb8 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -133,5 +133,6 @@ export function applyDesktopDistroEnvironment(selected) {
+   delete environment[CONFIG]
+   if (config.appId != null) environment[DESKTOP_APP_ID_ENV] = config.appId
+   if (config.dataName != null) environment.DSH_DESKTOP_DISTRO_DATA_NAME = config.dataName
++  if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
+   return environment
+ }
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index ae52fe32a1112c8dfb7f26ee139e61187b15e266..d23652d8fabfc0d7b7f0e977c3622a5b11154b3f 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -54,7 +54,9 @@ export function createElectronBuilderConfig(
+   preparedRuntime = undefined,
+ ) {
+   const dataName = env.DSH_DESKTOP_DISTRO_DATA_NAME
++  const cliName = env.DSH_DESKTOP_DISTRO_CLI_NAME
+   const distroMetadata = {
++    ...(cliName === undefined ? {} : { dshDesktopCliName: cliName }),
+     ...(dataName === undefined ? {} : { name: dataName, dshDesktopDataName: dataName }),
+   }
+   const appId = resolveDesktopAppId(env)
+diff --git a/apps/desktop/scripts/prepare-cli.ts b/apps/desktop/scripts/prepare-cli.ts
+index ad60996b4adfab4db24cc7f584429438ba740e40..46e5be7817b9a9f5436d187df9e0b9354e63037b 100644
+--- a/apps/desktop/scripts/prepare-cli.ts
++++ b/apps/desktop/scripts/prepare-cli.ts
+@@ -7,10 +7,11 @@ import { join } from 'node:path'
+  * Copy the platform launcher into the application's public command directory.
+  * @param destination - Physical runtime/cli directory prepared for the application.
+  * @param platform - Target Desktop operating system.
++ * @param cliName - Validated public command name.
+  */
+-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux'): void {
++export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux', cliName = 'dsh'): void {
+   const name = platform === 'win32' ? 'dsh.cmd' : 'dsh'
+-  const command = join(destination, 'bin', name)
++  const command = join(destination, 'bin', platform === 'win32' ? `${cliName}.cmd` : cliName)
+   mkdirSync(join(destination, 'bin'), { recursive: true })
+   copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
+   if (platform !== 'win32') chmodSync(command, 0o755)
+diff --git a/apps/desktop/scripts/prepare-runtime.ts b/apps/desktop/scripts/prepare-runtime.ts
+index ca6fc083fa9acc59bf48839eb2bfa3954c6129af..b1e56ecba115a6488dc1ebed1c9413ea57e53c4c 100644
+--- a/apps/desktop/scripts/prepare-runtime.ts
++++ b/apps/desktop/scripts/prepare-runtime.ts
+@@ -39,7 +39,7 @@ function prepareCli({ platform, arch }: DesktopTarget): void {
+   cpSync(join(import.meta.dirname, 'node-bin'), join(RUNTIME_ROOT, 'bin'), { recursive: true })
+   chmodSync(join(RUNTIME_ROOT, 'bin', 'node'), 0o755)
+   const cli = join(RUNTIME_ROOT, 'cli')
+-  prepareDesktopCli(cli, platform)
++  prepareDesktopCli(cli, platform, process.env.DSH_DESKTOP_DISTRO_CLI_NAME)
+   if (platform === 'darwin') {
+     const minimumVersion = execFileSync('/usr/libexec/PlistBuddy', [
+       '-c', 'Print LSMinimumSystemVersion', join(BUILD_PATHS.electron, 'Electron.app', 'Contents', 'Info.plist'),
+diff --git a/apps/desktop/src/command-installation.ts b/apps/desktop/src/command-installation.ts
+index a708da9060e99da9aa406e4ffccce0c63fe015fc..6daab47914c8297a325dbea49821109957ecfe55 100644
+--- a/apps/desktop/src/command-installation.ts
++++ b/apps/desktop/src/command-installation.ts
+@@ -55,7 +55,7 @@ function digest(value: unknown): string {
+ }
+ 
+ function receiptPath(options: FileCommandInstallation): string {
+-  return join(dirname(options.destination), '.dsh-desktop-command.json')
++  return join(dirname(options.destination), `.${basename(options.destination)}-desktop-command.json`)
+ }
+ 
+ async function readEntry(path: string): Promise<Entry> {
+diff --git a/apps/desktop/src/command-management.ts b/apps/desktop/src/command-management.ts
+index dd3b6ec90d7fb159e1629b82635fe612815d47f5..99ec3f310cec56cf1a3796daef225ef6393ce18f 100644
+--- a/apps/desktop/src/command-management.ts
++++ b/apps/desktop/src/command-management.ts
+@@ -38,6 +38,7 @@ export interface CommandPresentation {
+ /** Shell-owned access to installed resources, locale and native dialogs. */
+ export interface CommandManagerOptions {
+   readonly resources: string
++  readonly cliName?: string | undefined
+   readonly isPackaged: boolean
+   readonly isInstalledLocation: () => boolean
+   readonly isInstalling: () => boolean
+@@ -54,11 +55,11 @@ function object(value: unknown): value is Record<string, unknown> {
+   return typeof value === 'object' && value !== null && !Array.isArray(value)
+ }
+ 
+-function parseState(value: unknown, platform: NodeJS.Platform): CommandState {
++function parseState(value: unknown, platform: NodeJS.Platform, cliName = 'dsh'): CommandState {
+   if (!object(value) || typeof value.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(value.fingerprint)
+     || typeof value.managed !== 'boolean' || typeof value.available !== 'boolean') throw new Error('Invalid command-manager response.')
+   const destination = platform === 'win32' && typeof value.directory === 'string'
+-    ? join(value.directory, 'dsh.cmd') : value.destination
++    ? join(value.directory, `${cliName}.cmd`) : value.destination
+   const launcher = platform === 'win32' ? destination : value.launcher
+   if (typeof destination !== 'string' || !isAbsolute(destination) || typeof launcher !== 'string' || !isAbsolute(launcher)) {
+     throw new Error('Invalid command-manager locations.')
+@@ -115,10 +116,10 @@ export function presentCommandManagement(
+   }
+ }
+ 
+-async function shellCommand(): Promise<{ activeCommand?: string; selectionUnknown?: boolean }> {
++async function shellCommand(cliName = 'dsh'): Promise<{ activeCommand?: string; selectionUnknown?: boolean }> {
+   const shell = userInfo().shell
+   if (shell === null) return { selectionUnknown: true }
+-  const script = "printf '\\0DSH_COMMAND\\0'; command -v dsh; printf '\\0'"
++  const script = `printf '\\0DSH_COMMAND\\0'; command -v '${cliName}'; printf '\\0'`
+   const query = promisify(execFile)(shell, ['-ilc', script], { env: scrubbedParentEnv(), timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 65536 })
+   query.child.stdin?.end()
+   const { stdout } = await query
+@@ -146,16 +147,18 @@ export class DesktopCommandManager {
+   private async worker(operation: string, expected?: string, elevated = false): Promise<CommandState> {
+     const node = join(this.options.resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
+     const entry = join(this.options.resources, 'runtime', 'cli', 'command-manager.js')
++    const cliName = this.options.cliName
++    const custom = cliName === undefined ? [] : [cliName]
+     let stdout: string
+     try {
+       if (elevated) {
+-        const appleScript = 'on run argv\nset cmd to "/usr/bin/env -i " & quoted form of (item 1 of argv) & " " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv)\ndo shell script cmd with administrator privileges\nend run'
+-        stdout = (await promisify(execFile)('/usr/bin/osascript', ['-e', appleScript, node, entry, operation, expected ?? ''],
++        const appleScript = 'on run argv\nset cmd to "/usr/bin/env -i " & quoted form of (item 1 of argv) & " " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv)\nif (count of argv) is 5 then set cmd to cmd & " " & quoted form of (item 5 of argv)\ndo shell script cmd with administrator privileges\nend run'
++        stdout = (await promisify(execFile)('/usr/bin/osascript', ['-e', appleScript, node, entry, operation, expected ?? '', ...custom],
+           { maxBuffer: 65536 })).stdout
+       } else {
+         const env = Object.fromEntries(Object.entries(process.env)
+           .filter(([name]) => !/KEY|SECRET|TOKEN|PASSWORD|^NODE_OPTIONS$|^NODE_PATH$/iu.test(name)))
+-        stdout = (await promisify(execFile)(node, [entry, operation, ...expected === undefined ? [] : [expected]],
++        stdout = (await promisify(execFile)(node, [entry, operation, ...expected === undefined && custom.length === 0 ? [] : [expected ?? ''], ...custom],
+           { timeout: 30000, maxBuffer: 65536, windowsHide: true, env })).stdout
+       }
+     } catch (error) {
+@@ -174,14 +177,14 @@ export class DesktopCommandManager {
+       }
+       throw new CommandWorkerError(code, typeof response.message === 'string' ? response.message : 'Command management failed.')
+     }
+-    return parseState(response.state, process.platform)
++    return parseState(response.state, process.platform, cliName)
+   }
+ 
+   private async inspect(): Promise<CommandState> {
+     const state = await this.worker('inspect')
+     if (state.registrationError || (process.platform !== 'darwin' && process.platform !== 'linux')) return state
+     try {
+-      return { ...state, ...await shellCommand() }
++      return { ...state, ...await shellCommand(this.options.cliName) }
+     } catch {
+       // A custom login shell can fail or wait for interaction; its output is not a diagnostic.
+       return { ...state, selectionUnknown: true }
+diff --git a/apps/desktop/src/command-manager-entry.ts b/apps/desktop/src/command-manager-entry.ts
+index 9204485cc5d75fae7ba95b004c86db49108e8807..910db6fb424184dfae94903649d9bdc964888e9d 100644
+--- a/apps/desktop/src/command-manager-entry.ts
++++ b/apps/desktop/src/command-manager-entry.ts
+@@ -7,13 +7,14 @@ import { fileURLToPath } from 'node:url'
+ import { linuxCommandOptions } from './linux-command.ts'
+ import { CommandInstallationError, inspectFileCommand, installFileCommand, removeFileCommand } from './command-installation.ts'
+ 
+-const [operation, expected] = process.argv.slice(2)
++const [operation, expected, cliName = 'dsh'] = process.argv.slice(2)
+ const fingerprint = expected ?? ''
+ const resources = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+ // This dedicated worker writes public command ownership metadata, not user secrets.
+ if (process.platform === 'darwin') process.umask(0o022)
+ 
+ try {
++  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u.test(cliName)) throw new CommandInstallationError('EINVAL', 'Invalid command name.')
+   if (operation !== 'inspect' && operation !== 'install' && operation !== 'remove') throw new CommandInstallationError('EINVAL', 'Invalid command-management operation.')
+   if (operation !== 'inspect' && !/^[a-f0-9]{64}$/u.test(fingerprint)) throw new CommandInstallationError('EINVAL', 'Missing command confirmation.')
+   if (process.platform === 'linux' && process.getuid?.() === 0) {
+@@ -22,7 +23,7 @@ try {
+   if (process.platform === 'darwin' || process.platform === 'linux') {
+     const options = process.platform === 'linux'
+       ? await linuxCommandOptions(homedir(), process.env.APPIMAGE, process.env.XDG_DATA_HOME, operation)
+-      : { destination: '/usr/local/bin/dsh', launcher: join(resources, 'runtime', 'cli', 'bin', 'dsh'),
++      : { destination: join('/usr/local/bin', cliName), launcher: join(resources, 'runtime', 'cli', 'bin', cliName),
+         linkHelper: join(resources, 'runtime', 'cli', 'link-entry') }
+     const state = operation === 'inspect' ? await inspectFileCommand(options)
+       : operation === 'install' ? await installFileCommand(options, fingerprint) : await removeFileCommand(options, fingerprint)
+@@ -40,7 +41,7 @@ try {
+       child.once('error', reject)
+       child.once('close', accept)
+     })
+-    child.stdin.end(JSON.stringify({ operation, expected, directory: join(resources, 'runtime', 'cli', 'bin') }))
++    child.stdin.end(JSON.stringify({ operation, expected, cliName, directory: join(resources, 'runtime', 'cli', 'bin') }))
+     process.exitCode = await exited ?? 1
+   } else {
+     throw new CommandInstallationError('EUNSUPPORTED', 'Command installation is unavailable on this platform.')
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index 30842bf9ee96006fcd751ba5a450682c226ba0d1..ab2bb86d65d04c68cbfe5e9dacd423d713a8792a 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -1802,13 +1802,18 @@ export interface DesktopLocale {
+ }
+ 
+ /** Resolve Electron's locale to one shipped Desktop dictionary. */
+-export function resolveDesktopLocale(locale: string): DesktopLocale {
++export function resolveDesktopLocale(locale: string, cliName = 'dsh'): DesktopLocale {
++  const commandCopy = (messages: DesktopMessages): DesktopMessages => cliName === 'dsh' ? messages : {
++    ...messages,
++    ...Object.fromEntries(Object.entries(messages).filter(([key]) => key.startsWith('cliCommand'))
++      .map(([key, text]) => [key, text.replaceAll(/\bdsh\b/gu, cliName)])),
++  }
+   const primary = locale.toLowerCase().split('-')[0]
+   if (primary !== undefined && Object.hasOwn(dictionaries, primary)) {
+     const id = primary as keyof typeof dictionaries
+-    return { id: id === 'zh' ? 'zh-CN' : id, messages: dictionaries[id] }
++    return { id: id === 'zh' ? 'zh-CN' : id, messages: commandCopy(dictionaries[id]) }
+   }
+-  return { id: 'en', messages: en }
++  return { id: 'en', messages: commandCopy(en) }
+ }
+ 
+ /**
+@@ -1817,14 +1822,14 @@ export function resolveDesktopLocale(locale: string): DesktopLocale {
+  * @param languages - operating-system languages in preference order.
+  * @returns the supported dictionary, falling back to English.
+  */
+-export function resolveDesktopStartupLocale(preference: string | null, languages: readonly string[]): DesktopLocale {
++export function resolveDesktopStartupLocale(preference: string | null, languages: readonly string[], cliName?: string): DesktopLocale {
+   const selected = preference?.toLowerCase()
+-  if (selected !== undefined && Object.hasOwn(dictionaries, selected)) return resolveDesktopLocale(selected)
++  if (selected !== undefined && Object.hasOwn(dictionaries, selected)) return resolveDesktopLocale(selected, cliName)
+   for (const language of languages) {
+     const primary = language.toLowerCase().split('-')[0]
+-    if (primary !== undefined && Object.hasOwn(dictionaries, primary)) return resolveDesktopLocale(primary)
++    if (primary !== undefined && Object.hasOwn(dictionaries, primary)) return resolveDesktopLocale(primary, cliName)
+   }
+-  return resolveDesktopLocale('en')
++  return resolveDesktopLocale('en', cliName)
+ }
+ 
+ /** Replace named placeholders in one locale-owned message. */
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 5f89ccb7b7479b8dad1313d59a6118ed08d4cf9a..2b108f38544a681e0f318f32ade49a3a097924f6 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -78,8 +78,10 @@ import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
+ import { DesktopTray } from './tray.ts'
+ import { DesktopBackgroundNotice } from './background-notice.ts'
+ 
+-const distroDataName: string | undefined = app.isPackaged
+-  ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).dshDesktopDataName : undefined
++const distro: { dshDesktopDataName?: string; dshDesktopCliName?: string } = app.isPackaged
++  ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
++const distroDataName = distro.dshDesktopDataName
++const cliName = distro.dshDesktopCliName
+ if (distroDataName !== undefined) {
+   const explicitUserData = app.commandLine.getSwitchValue('user-data-dir')
+   const userData = explicitUserData ? resolve(explicitUserData) : join(app.getPath('appData'), distroDataName)
+@@ -126,7 +128,7 @@ if (process.platform === 'linux' && app.isPackaged) {
+ }
+ 
+ function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
+-  return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
++  return resolveDesktopLocale(windowsLanguage ?? app.getLocale(), cliName)
+ }
+ /** Quit without the task confirmation; the caller has already decided the application must stop. */
+ function quitWithoutConfirmation(): void {
+@@ -500,7 +502,7 @@ async function main(): Promise<void> {
+     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
+   const systemLanguages = app.getPreferredSystemLanguages()
+   let locale = windowsLanguage === undefined
+-    ? resolveDesktopStartupLocale(null, systemLanguages) : resolveDesktopLocale(windowsLanguage)
++    ? resolveDesktopStartupLocale(null, systemLanguages, cliName) : resolveDesktopLocale(windowsLanguage, cliName)
+   windowsLanguage = locale.id
+   let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
+   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
+@@ -538,6 +540,7 @@ async function main(): Promise<void> {
+   }
+   const commandManager = new DesktopCommandManager({
+     resources: process.resourcesPath,
++    cliName,
+     isPackaged: app.isPackaged,
+     isInstalledLocation: () => process.platform !== 'darwin' || app.isInApplicationsFolder(),
+     isInstalling: () => updateState.phase === 'installing',
+diff --git a/apps/desktop/tests/cli-launcher.spec.ts b/apps/desktop/tests/cli-launcher.spec.ts
+index 0099287f0fe43cec20113b37697e512ff942db67..1a03a92651988e11c80bb8f134e23cd56de9a0fc 100644
+--- a/apps/desktop/tests/cli-launcher.spec.ts
++++ b/apps/desktop/tests/cli-launcher.spec.ts
+@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
+ import { expect, it, onTestFinished } from 'vitest'
+ import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
+ 
+-function fixture() {
++function fixture(cliName = 'dsh') {
+   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
+   const children: ChildProcessWithoutNullStreams[] = []
+   const exits: Promise<unknown>[] = []
+@@ -24,7 +24,7 @@ function fixture() {
+   if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') throw new Error(`unsupported test host ${platform}`)
+   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
+   const cli = join(resources, 'runtime', 'cli')
+-  prepareDesktopCli(cli, platform)
++  prepareDesktopCli(cli, platform, cliName)
+   const executablePath = { darwin: ['Contents', 'MacOS', 'DeepSeek Harness'], linux: ['deepseek-harness'], win32: ['DeepSeek Harness.exe'] }[platform]
+   const electron = join(application, ...executablePath)
+   mkdirSync(dirname(electron), { recursive: true })
+@@ -41,7 +41,7 @@ function fixture() {
+     'process.exitCode = 23',
+     '',
+   ].join('\n'))
+-  const command = join(cli, 'bin', platform === 'win32' ? 'dsh.cmd' : 'dsh')
++  const command = join(cli, 'bin', platform === 'win32' ? `${cliName}.cmd` : cliName)
+   function start(args: string[], executable = command) {
+     // cmd fixture inputs contain no metacharacters; POSIX cases exercise literal expansion characters separately.
+     const child = platform === 'win32'
+@@ -75,6 +75,14 @@ it('preserves common arguments, cwd, environment, binary input, stderr and exit
+   expect(run.stderr()).toBe('separate stderr\n')
+ })
+ 
++it('runs the packaged CLI through its configured command name', async () => {
++  const f = fixture('acme-kit')
++  const run = f.start(['--version'])
++  run.child.stdin.end()
++  expect(await run.closed, run.stderr()).toBe(23)
++  expect(JSON.parse(run.stdout())).toMatchObject({ args: ['--version'] })
++})
++
+ it.skipIf(process.platform === 'win32')('resolves chained command symlinks without expanding argument contents', async () => {
+   const f = fixture()
+   const link = join(f.root, 'command-link')
+-- 
+2.52.0.windows.1
+

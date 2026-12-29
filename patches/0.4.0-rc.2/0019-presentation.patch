@@ -1,0 +1,144 @@
+From 230f00b8f61edd1fde6eda0978983e228088e34c Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 18:36:44 +0000
+Subject: [PATCH] kit(presentation): configure startup branding, workspace
+ folder and update menu
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index e9c9d7d68dde8166a4c0d61f2b5d4a71833092bc..a77822538d4b50004d642ab66291fc653948a404 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -49,6 +49,8 @@ function fields(key, value, validators) {
+ }
+ 
+ const validators = {
++  workspaceDirectoryName: directoryName,
++  hidePreviewBadge: value => typeof value === 'boolean',
+   appId(value, key) {
+     try { return string(value) && resolveDesktopAppId({ [DESKTOP_APP_ID_ENV]: value }) === value }
+     catch { fail(key, 'must be a reverse-DNS identifier') }
+@@ -140,6 +142,8 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (path === undefined) return environment
+   if (!isAbsolute(path)) fail(CONFIG, 'must be the absolute path to a JSON file')
+   const config = readConfig(path)
++  if (config.workspaceDirectoryName !== undefined) environment.DSH_DESKTOP_DISTRO_WORKSPACE_DIRECTORY = config.workspaceDirectoryName
++  if (config.hidePreviewBadge === true) environment.DSH_DESKTOP_DISTRO_HIDE_PREVIEW = '1'
+   delete environment[CONFIG]
+   if (config.appId != null) environment[DESKTOP_APP_ID_ENV] = config.appId
+   if (config.dataName != null) environment.DSH_DESKTOP_DISTRO_DATA_NAME = config.dataName
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 3bbd01c358bbd8b9487dced38ceee1d22dc22f6a..6b9730513a68918d2651ee83f7cc48f97734f9dd 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -66,7 +66,10 @@ export function createElectronBuilderConfig(
+     ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
+     : join(assetDir, 'resources', name)
+   const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
++  const workspaceDirectoryName = env.DSH_DESKTOP_DISTRO_WORKSPACE_DIRECTORY
+   const distroMetadata = {
++    ...(workspaceDirectoryName === undefined ? {} : { dshDesktopWorkspaceDirectory: workspaceDirectoryName }),
++    ...(env.DSH_DESKTOP_DISTRO_UPDATE_FEED === 'off' ? { dshDesktopUpdateFeedDisabled: true } : {}),
+     ...(env.DSH_DESKTOP_DISTRO_WELCOME_GATE === 'none' ? { dshDesktopWelcomeGate: 'none' } : {}),
+     ...(copyrightLine === undefined ? {} : { dshDesktopCopyrightLine: copyrightLine }),
+     ...(protocolScheme === undefined ? {} : { dshDesktopProtocolScheme: protocolScheme }),
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index d9c80e33e00d67a2742f39b6cf660cd80a48c8db..4cdad740e66ea2292a3b454907b8186487391fca 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -84,8 +84,13 @@ const distro: {
+   dshDesktopDisplayName?: string
+   dshDesktopProtocolScheme?: string
+   dshDesktopCopyrightLine?: string
++  dshDesktopWorkspaceDirectory?: string
++  dshDesktopUpdateFeedDisabled?: boolean
+   dshDesktopWelcomeGate?: 'none'
+ } = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
++if (distro.dshDesktopWorkspaceDirectory !== undefined) {
++  process.env.DSH_DESKTOP_DISTRO_WORKSPACE_DIRECTORY = distro.dshDesktopWorkspaceDirectory
++}
+ const officialWelcome = distro.dshDesktopWelcomeGate !== 'none'
+ const distroDataName = distro.dshDesktopDataName
+ const cliName = distro.dshDesktopCliName
+@@ -1374,7 +1379,9 @@ async function main(): Promise<void> {
+     shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
+       enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
+     { type: 'separator' },
+-    { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
++    ...(distro.dshDesktopUpdateFeedDisabled ? [] : [
++      { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
++    ]),
+     ...process.platform === 'darwin' || process.platform === 'win32'
+       || (process.platform === 'linux' && app.isPackaged && process.env.APPIMAGE && process.getuid?.() !== 0)
+       ? [{ label: currentDesktopLocale().messages.cliCommandMenu, click: () => { void commandManager.show() } }] : [],
+diff --git a/packages/api/workspace-controller/src/default-directory.ts b/packages/api/workspace-controller/src/default-directory.ts
+index b15fea8b94bccdae9bc0b2c8444c3872ba373e2c..f89f5c0bae729c716c583635427b3891af91f060 100644
+--- a/packages/api/workspace-controller/src/default-directory.ts
++++ b/packages/api/workspace-controller/src/default-directory.ts
+@@ -74,5 +74,7 @@ export async function defaultWorkspaceDirectory(
+   }
+   directory = validateDocumentsDirectory(directory, platform)
+   signal.throwIfAborted()
+-  return paths.join(directory, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)
++  const branded = process.env.DSH_DESKTOP_DISTRO_WORKSPACE_DIRECTORY
++  const parent = branded && /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u.test(branded) ? branded : 'deepseek-harness'
++  return paths.join(directory, parent, DEFAULT_WORKSPACE_DIRECTORY)
+ }
+diff --git a/packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx b/packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx
+index ce4da7d9cdb2826479a2e301f54c60278830aa90..121784a9fbb3f0f2d2858865155a2848f31782f3 100644
+--- a/packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx
++++ b/packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx
+@@ -178,7 +178,7 @@ export function HeroShell({ t, renderSlot, headline, standalone = false, childre
+           </span>
+           <span className={css.titleGroup}>
+             {title}
+-            {headline === undefined && <span className={css.previewBadge}>{t('hero.preview')}</span>}
++            {headline === undefined && process.env.DSH_CLIENT_HIDE_PREVIEW !== 'true' && <span className={css.previewBadge}>{t('hero.preview')}</span>}
+           </span>
+         </div>
+         <div className={css.body}>
+diff --git a/packages/client/web/src/boot-page.ts b/packages/client/web/src/boot-page.ts
+index 23b27ad4bc40582b11437ff7cdcc9f1296f355ad..2580f2679fdf61cf483ab4c614bdbfce571ff2f3 100644
+--- a/packages/client/web/src/boot-page.ts
++++ b/packages/client/web/src/boot-page.ts
+@@ -34,7 +34,7 @@ export class BootPage {
+     this.root = div(css.boot)
+     this.root.dataset.dshBoot = ''
+     this.card = div(css.card)
+-    this.wordmark = div(css.wordmark, 'HARNESS')
++    this.wordmark = div(css.wordmark, process.env.DSH_CLIENT_BOOT_MARK ?? 'HARNESS')
+     this.spinner = div(css.spinner)
+     this.spinner.dataset.dshBootSpinner = ''
+     this.hint = div(css.hint, 'Loading plugins…')
+diff --git a/scripts/client-build-environment.ts b/scripts/client-build-environment.ts
+index 7289d76c8120f60914570dc2415c275e89e662a4..da1e819e8e20750155732bda19947cc50ae86522 100644
+--- a/scripts/client-build-environment.ts
++++ b/scripts/client-build-environment.ts
+@@ -212,19 +212,22 @@ export function resolveClientBuildEnvironment(
+   if (version === undefined) {
+     throw new Error(`${CLIENT_VERSION_VARIABLE} is required for the ${profile} client build profile`)
+   }
++  const bootMark = desktopEnvironment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
+   const unsignedLabel = profile === 'local' ? desktopEnvironment.DSH_DESKTOP_DISTRO_UNSIGNED_LABEL : undefined
+   const desktopTitle = unsignedLabel === ''
+     ? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+     : unsignedLabel ?? desktopEnvironment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
+   return {
+-    ...(desktopTitle === undefined ? {} : { DSH_CLIENT_TITLE: desktopTitle }),
+-    ...(unsignedLabel === undefined ? {} : { DSH_CLIENT_UNSIGNED_LABEL: unsignedLabel }),
+     DSH_CLIENT_COMMIT_HASH: commitHash,
+     DSH_CLIENT_VERSION: version,
+     ...(profile === 'official' ? OFFICIAL_CLIENT_BUILD_ENVIRONMENT : {
+       DSH_CLIENT_BUILD_PROFILE: 'local',
+       ...(environment.DSH_CLIENT_GIT_DIRTY === 'true' ? { DSH_CLIENT_GIT_DIRTY: 'true' } : {}),
+     }),
++    ...(bootMark === undefined ? {} : { DSH_CLIENT_BOOT_MARK: bootMark }),
++    ...(desktopTitle === undefined ? {} : { DSH_CLIENT_TITLE: desktopTitle }),
++    ...(unsignedLabel === undefined ? {} : { DSH_CLIENT_UNSIGNED_LABEL: unsignedLabel }),
++    ...(desktopEnvironment.DSH_DESKTOP_DISTRO_HIDE_PREVIEW === '1' ? { DSH_CLIENT_HIDE_PREVIEW: 'true' } : {}),
+   }
+ }
+ 
+-- 
+2.52.0.windows.1
+

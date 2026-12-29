@@ -1,0 +1,112 @@
+From 65fd63d80dfa5f178c941c3dca47fbf67567af46 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:08:05 +0000
+Subject: [PATCH] kit(artifact-name): share the distribution artifact prefix
+
+Resolve one artifact prefix for builder output and macOS artifact discovery. A custom prefix uses the source version or an explicitly selected local version, avoiding upstream discovery for renamed output. Keep upstream naming and version discovery for default packaging and release tools.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.d.mts b/apps/desktop/scripts/desktop-distro-config.d.mts
+index d8ff690253948450279116dce8ee9b5ce1de4336..92371f48a068f54590caba58391eefc785c913fa 100644
+--- a/apps/desktop/scripts/desktop-distro-config.d.mts
++++ b/apps/desktop/scripts/desktop-distro-config.d.mts
+@@ -1,2 +1,3 @@
+ export function applyDesktopDistroEnvironment(selected: NodeJS.ProcessEnv): NodeJS.ProcessEnv
++export function desktopArtifactPrefix(environment: NodeJS.ProcessEnv): string
+ export function desktopProductFilename(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 20166c632cdd3826ecd8ea26c10450425f18b5e2..f689d91c085db48184eaa55da0010f97baed959e 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -139,6 +139,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
+   if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
++  if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
+   return environment
+ }
+ 
+@@ -147,3 +148,8 @@ export function desktopProductFilename(environment, platform) {
+   const name = environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+   return platform === 'darwin' ? name.normalize('NFD') : name
+ }
++
++/** @param {NodeJS.ProcessEnv} environment */
++export function desktopArtifactPrefix(environment) {
++  return environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX ?? 'deepseek-harness'
++}
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 74fb2015fda44bd38f95f12448b01fe77736fc8e..b9563a9bf765747f366f95430d9cce0d16c2e06f 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -1,4 +1,5 @@
+ import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
++import { desktopArtifactPrefix } from './desktop-distro-config.mjs'
+ import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
+ import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
+ import { X509Certificate } from 'node:crypto'
+@@ -139,7 +140,7 @@ export function createElectronBuilderConfig(
+     // The default copyright uses author.name; this line names the product instead.
+     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
++    artifactName: `${desktopArtifactPrefix(env)}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+     directories: { output: output.directory },
+     asar: true,
+     electronDist: buildPaths.electron,
+diff --git a/apps/desktop/scripts/package-macos.ts b/apps/desktop/scripts/package-macos.ts
+index 2526b551243436479f214190b389ecc91ec5ccb5..3c3cdd9e76528deff71aacfc824b23a278f5619b 100644
+--- a/apps/desktop/scripts/package-macos.ts
++++ b/apps/desktop/scripts/package-macos.ts
+@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path'
+ import { promisify } from 'node:util'
+ import { notarizeMacOS } from './notarize-macos.mjs'
+ import { packagingStep } from './packaging-step.mjs'
+-import { desktopProductFilename } from './desktop-distro-config.mjs'
++import { desktopArtifactPrefix, desktopProductFilename } from './desktop-distro-config.mjs'
+ import {
+   resolveMacOSNotarizationEnvironment,
+   resolveMacOSSigningEnvironment,
+@@ -111,7 +111,7 @@ export async function packageMacOSArtifacts(
+     await verifyMacOSAppUpdateConfig(dmgApp, update)
+     apple.verifySignature(zipApp, expected)
+     apple.verifySignature(dmgApp, expected)
+-    const base = `deepseek-harness-${version}-mac-${arch}`
++    const base = `${desktopArtifactPrefix(environment)}-${version}-mac-${arch}`
+     const artifacts = [
+       [dmgOutput, `${base}.dmg`],
+       [zipOutput, `${base}.zip`],
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index 56bc390ca491613efd3bf4dbffee7626dd374607..21ea2284ca2ae85ee297057620138b9c5736c7dc 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -10,7 +10,7 @@ import {
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { desktopArtifactOutput, desktopTargetBuildPaths, type DesktopBuildTarget } from './desktop-build-paths.mjs'
+ import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
+-import { desktopProductFilename } from './desktop-distro-config.mjs'
++import { desktopArtifactPrefix, desktopProductFilename } from './desktop-distro-config.mjs'
+ import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+ import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
+ import { withWindowsSigningStage } from './windows-signing-stage.mjs'
+@@ -342,6 +342,9 @@ async function resolveRequestedBuildVersion(
+   if (requested === undefined) return productVersion
+   if (requested !== AUTOMATIC_BUILD_VERSION) return validateDesktopBuildVersion(requested, productVersion)
+   if (invocation.target.name === 'linux-x64') throw new Error('desktop package: Linux local builds require an explicit build version for version overrides')
++  if (environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX !== undefined) {
++    throw new Error('desktop package: artifactPrefix requires the source version or an explicit --build-version')
++  }
+   const paths = desktopTargetBuildPaths(invocation.target.name, environment)
+   return suggestDesktopBuildVersion({
+     productVersion, target: invocation.target.name,
+@@ -417,7 +420,7 @@ async function main(): Promise<void> {
+   if (success && target.platform === 'darwin' && !invocation.directory && !invocation.prepareOnly) {
+     const paths = desktopTargetBuildPaths(target.name, environment)
+     const output = desktopArtifactOutput(paths, invocation)
+-    const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
++    const filename = `${desktopArtifactPrefix(environment)}-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
+     console.log(`DMG: ${join(output.directory, filename)}`)
+   }
+ }
+-- 
+2.52.0.windows.1
+

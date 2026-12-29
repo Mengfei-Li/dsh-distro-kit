@@ -1,0 +1,17 @@
+From 58e98cdc71e86e7240992b5f7329f687baf1f24f Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 21:38:34 +0000
+Subject: [PATCH] kit(catalog-types): declare the package copy preparation
+ function
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-package-copy.d.mts b/apps/desktop/scripts/desktop-distro-package-copy.d.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a8c6267b9f384b78f584dcfa8c5f053f1089426
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-distro-package-copy.d.mts
+@@ -0,0 +1 @@
++export function brandDesktopPackageCopy(root: string, brand: string | undefined): Promise<void>
+-- 
+2.52.0.windows.1
+

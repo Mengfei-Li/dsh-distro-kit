@@ -1,0 +1,82 @@
+From 05eebb980d7bba2d93d8f545171274c3f2adb677 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:31:35 +0000
+Subject: [PATCH] kit(copyright-line): apply the selected product copyright
+
+Pass the optional copyright line to the builder and packaged About metadata. Keep the builder template, the blank About fallback, and upstream licenses unchanged when unset.
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index cd2ed052cf3bf6f36ed25f5c44ea94b2925f8d65..90bd3444028fba632a82268df9d43be8c90f130a 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -141,6 +141,7 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.protocolScheme !== undefined && config.protocolScheme !== 'dsh') environment.DSH_DESKTOP_DISTRO_PROTOCOL = config.protocolScheme
+   if (config.artifactPrefix !== undefined && config.artifactPrefix !== 'deepseek-harness') environment.DSH_DESKTOP_DISTRO_ARTIFACT_PREFIX = config.artifactPrefix
+   if (config.assetDir != null) environment.DSH_DESKTOP_DISTRO_ASSET_DIR = resolve(dirname(path), config.assetDir)
++  if (config.copyrightLine != null) environment.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE = config.copyrightLine
+   return environment
+ }
+ 
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 6d54c4288c2bbc3a15205d5c9e9d639fc3aa0f5b..1767796fd4ecd68b8ff9c18689d30c4ccd410de0 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -59,11 +59,14 @@ export function createElectronBuilderConfig(
+   const productName = env.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+   const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
+   const protocolScheme = env.DSH_DESKTOP_DISTRO_PROTOCOL
++  const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
+   const assetDir = env.DSH_DESKTOP_DISTRO_ASSET_DIR
+   const resourceAsset = name => assetDir === undefined
+     ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
+     : join(assetDir, 'resources', name)
++  const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
+   const distroMetadata = {
++    ...(copyrightLine === undefined ? {} : { dshDesktopCopyrightLine: copyrightLine }),
+     ...(protocolScheme === undefined ? {} : { dshDesktopProtocolScheme: protocolScheme }),
+     ...(displayName === 'DeepSeek Harness' ? {} : { dshDesktopDisplayName: displayName }),
+     ...(cliName === undefined ? {} : { dshDesktopCliName: cliName }),
+@@ -142,7 +145,7 @@ export function createElectronBuilderConfig(
+     },
+     productName,
+     // The default copyright uses author.name; this line names the product instead.
+-    copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
++    copyright: copyrightLine ?? `Copyright © ${new Date().getFullYear()} \${productName}`,
+     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+     artifactName: `${desktopArtifactPrefix(env)}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+     directories: { output: output.directory },
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 9c9fbd763f5ff44a49f99396abf28fa6be5bc130..42e7cd59a030c4a7b2f782ffb7abd45681550191 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -83,6 +83,7 @@ const distro: {
+   dshDesktopCliName?: string
+   dshDesktopDisplayName?: string
+   dshDesktopProtocolScheme?: string
++  dshDesktopCopyrightLine?: string
+ } = app.isPackaged ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
+ const distroDataName = distro.dshDesktopDataName
+ const cliName = distro.dshDesktopCliName
+@@ -542,8 +543,9 @@ async function main(): Promise<void> {
+   // Copy comes from the same locale as the update prompts so the dialog
+   // chrome and its content never mix languages.
+   const showAbout = async (): Promise<void> => {
++    const version = formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() })
+     await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
+-      detail: formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() }),
++      detail: distro.dshDesktopCopyrightLine === undefined ? version : `${version}\n${distro.dshDesktopCopyrightLine}`,
+       buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
+   }
+   const commandManager = new DesktopCommandManager({
+@@ -1313,7 +1315,7 @@ async function main(): Promise<void> {
+     applicationVersion: app.getVersion(),
+     // The release has no separate build number; omit Electron's bundle version.
+     version: '',
+-    copyright: '',
++    copyright: distro.dshDesktopCopyrightLine ?? '',
+     iconPath: applicationIconPath,
+   })
+   // A custom application menu replaces Electron's default menu, so macOS needs
+-- 
+2.52.0.windows.1
+

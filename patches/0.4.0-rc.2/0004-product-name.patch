@@ -1,0 +1,471 @@
+From a3e8bd1543690a70f88b8d0a82e300001dac9c8e Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:05:47 +0000
+Subject: [PATCH] kit(product-name): carry product and display names through
+ desktop packaging
+
+Set builder product metadata and use its filesystem name in launchers, macOS artifact preparation and packaged smoke checks. Pass the display name through native locale text, the Web build title, About, permissions and the installer. An optional displayName keeps the product filename and install location independent. Official values and launcher contents remain the defaults.
+
+diff --git a/apps/desktop/scripts/desktop-build-paths.d.mts b/apps/desktop/scripts/desktop-build-paths.d.mts
+index 1239dab1e80cddeef330aa973609ac5b466cf0e7..a052c1d4f10c846ba5e265fe21b582ad87709d65 100644
+--- a/apps/desktop/scripts/desktop-build-paths.d.mts
++++ b/apps/desktop/scripts/desktop-build-paths.d.mts
+@@ -66,7 +66,7 @@ export function preparedElectronExecutable(directory: string, platform: 'darwin'
+  * @param target Desktop build target.
+  * @returns Paths used to smoke the assembled application.
+  */
+-export function unpackedDesktopPaths(artifacts: string, target: DesktopBuildTarget): { executable: string, resources: string }
++export function unpackedDesktopPaths(artifacts: string, target: DesktopBuildTarget, productFilename?: string): { executable: string, resources: string }
+ 
+ /**
+  * Resolve the paths owned by the target selected in a packaging environment.
+diff --git a/apps/desktop/scripts/desktop-build-paths.mjs b/apps/desktop/scripts/desktop-build-paths.mjs
+index e5651e18f12736fc59f3582de6b8c68752fa099b..5a2aa414771aa5c7d9ec6c79b4da6230cba178e3 100644
+--- a/apps/desktop/scripts/desktop-build-paths.mjs
++++ b/apps/desktop/scripts/desktop-build-paths.mjs
+@@ -100,7 +100,7 @@ export function preparedElectronExecutable(directory, platform) {
+  * @param {import('./desktop-build-paths.mjs').DesktopBuildTarget} target Desktop build target.
+  * @returns {{ executable: string, resources: string }} Paths used to smoke the assembled application.
+  */
+-export function unpackedDesktopPaths(artifacts, target) {
++export function unpackedDesktopPaths(artifacts, target, productFilename = 'DeepSeek Harness') {
+   assertSupportedTarget(target)
+   const directories = {
+     'win-x64': 'win-unpacked', 'win-arm64': 'win-arm64-unpacked', 'linux-x64': 'linux-unpacked',
+@@ -109,10 +109,10 @@ export function unpackedDesktopPaths(artifacts, target) {
+   const directory = join(artifacts, directories[target])
+   if (!target.startsWith('mac-')) {
+     const windows = target.startsWith('win-')
+-    return { executable: join(directory, windows ? 'DeepSeek Harness.exe' : 'deepseek-harness'), resources: join(directory, 'resources') }
++    return { executable: join(directory, windows ? `${productFilename}.exe` : 'deepseek-harness'), resources: join(directory, 'resources') }
+   }
+-  const root = join(directory, 'DeepSeek Harness.app', 'Contents')
+-  return { executable: join(root, 'MacOS', 'DeepSeek Harness'), resources: join(root, 'Resources') }
++  const root = join(directory, `${productFilename}.app`, 'Contents')
++  return { executable: join(root, 'MacOS', productFilename), resources: join(root, 'Resources') }
+ }
+ 
+ /**
+diff --git a/apps/desktop/scripts/desktop-distro-config.d.mts b/apps/desktop/scripts/desktop-distro-config.d.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8ff690253948450279116dce8ee9b5ce1de4336
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-distro-config.d.mts
+@@ -0,0 +1,2 @@
++export function applyDesktopDistroEnvironment(selected: NodeJS.ProcessEnv): NodeJS.ProcessEnv
++export function desktopProductFilename(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform): string
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index add46443b16b9cb41459ad955600b671517a1eb8..f36990475ada653d0cd03e3472a536c6573135ca 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -56,6 +56,7 @@ const validators = {
+   dataName: directoryName,
+   cliName: directoryName,
+   productName: filename,
++  displayName: filename,
+   protocolScheme: matches(/^[a-z][a-z0-9+.-]*$/u),
+   artifactPrefix: matches(token),
+   assetDir(value, key, root) {
+@@ -134,5 +135,13 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.appId != null) environment[DESKTOP_APP_ID_ENV] = config.appId
+   if (config.dataName != null) environment.DSH_DESKTOP_DISTRO_DATA_NAME = config.dataName
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
++  if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
++  if (config.displayName !== undefined && config.displayName !== (config.productName ?? 'DeepSeek Harness')) environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME = config.displayName
+   return environment
+ }
++
++/** @param {NodeJS.ProcessEnv} environment @param {NodeJS.Platform} platform */
++export function desktopProductFilename(environment, platform) {
++  const name = environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
++  return platform === 'darwin' ? name.normalize('NFD') : name
++}
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index d23652d8fabfc0d7b7f0e977c3622a5b11154b3f..177fe3af46043f5e51e09c0cc0203a8ab27966e5 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -55,7 +55,10 @@ export function createElectronBuilderConfig(
+ ) {
+   const dataName = env.DSH_DESKTOP_DISTRO_DATA_NAME
+   const cliName = env.DSH_DESKTOP_DISTRO_CLI_NAME
++  const productName = env.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
++  const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
+   const distroMetadata = {
++    ...(displayName === 'DeepSeek Harness' ? {} : { dshDesktopDisplayName: displayName }),
+     ...(cliName === undefined ? {} : { dshDesktopCliName: cliName }),
+     ...(dataName === undefined ? {} : { name: dataName, dshDesktopDataName: dataName }),
+   }
+@@ -121,7 +124,7 @@ export function createElectronBuilderConfig(
+   const packaged = resolveDesktopBuildCommit(env)
+   return {
+     appId,
+-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
++    protocols: [{ name: displayName, schemes: ['dsh'] }],
+     extraMetadata: {
+       dshDesktopAppId: appId,
+       ...distroMetadata,
+@@ -130,7 +133,7 @@ export function createElectronBuilderConfig(
+       ...buildVersion === productVersion ? {} : { version: buildVersion },
+       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
+     },
+-    productName: 'DeepSeek Harness',
++    productName,
+     // The default copyright uses author.name; this line names the product instead.
+     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+@@ -146,7 +149,9 @@ export function createElectronBuilderConfig(
+         '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
+         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
+       })
+-      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), renderInstallerStrings(readInstallerLocales()), 'utf8')
++      const strings = renderInstallerStrings(readInstallerLocales()).replaceAll('DeepSeek Harness', () => displayName)
++      const caption = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME === undefined ? '' : `Caption "${displayName}"\n`
++      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), strings + caption, 'utf8')
+       if (windowsSigner !== undefined) {
+         await windowsSigner({ path: join(buildPaths.root, 'installer-ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
+       }
+@@ -186,7 +191,8 @@ export function createElectronBuilderConfig(
+       // macOS matches the application locale against this bundle, not Electron Framework resources.
+       extendInfo: {
+         CFBundleLocalizations: ['en', 'zh_CN', 'ja', 'es', 'fr', 'de', 'ru', 'pt'],
+-        NSMicrophoneUsageDescription: 'DeepSeek Harness uses your microphone to transcribe speech into message drafts.',
++        NSMicrophoneUsageDescription: `${displayName} uses your microphone to transcribe speech into message drafts.`,
++        ...(env.DSH_DESKTOP_DISTRO_DISPLAY_NAME === undefined ? {} : { CFBundleDisplayName: displayName }),
+       },
+       // Ad-hoc signing keeps the modified Electron executable runnable without a Developer ID.
+       identity: unsigned ? '-' : macOSSigning?.signingIdentity,
+@@ -280,7 +286,7 @@ export function createElectronBuilderConfig(
+       target: ['AppImage'],
+     },
+     nsis: {
+-      uninstallDisplayName: '${productName}',
++      uninstallDisplayName: env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? '${productName}',
+       installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+       include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
+diff --git a/apps/desktop/scripts/package-macos.ts b/apps/desktop/scripts/package-macos.ts
+index 23087c72e6f324e3625db6410773d30619bb0a24..2526b551243436479f214190b389ecc91ec5ccb5 100644
+--- a/apps/desktop/scripts/package-macos.ts
++++ b/apps/desktop/scripts/package-macos.ts
+@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
+ import { promisify } from 'node:util'
+ import { notarizeMacOS } from './notarize-macos.mjs'
+ import { packagingStep } from './packaging-step.mjs'
++import { desktopProductFilename } from './desktop-distro-config.mjs'
+ import {
+   resolveMacOSNotarizationEnvironment,
+   resolveMacOSSigningEnvironment,
+@@ -78,7 +79,7 @@ export async function packageMacOSArtifacts(
+   const expected = resolveMacOSSigningEnvironment(environment)
+   const credentials = resolveMacOSNotarizationEnvironment(environment)
+   const update = resolveDesktopAutoUpdateConfig(environment, 'darwin', arch)
+-  const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app')
++  const appPath = join(artifactsRoot, arch === 'arm64' ? 'mac-arm64' : 'mac', `${desktopProductFilename(environment, 'darwin')}.app`)
+   const root = await mkdtemp(join(dirname(artifactsRoot), 'notarization-'))
+   const zipApp = join(root, 'zip', basename(appPath))
+   const dmgApp = join(root, 'dmg', basename(appPath))
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index ca8893abd8d892af268628e474135a53b966ba12..56bc390ca491613efd3bf4dbffee7626dd374607 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -10,6 +10,7 @@ import {
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { desktopArtifactOutput, desktopTargetBuildPaths, type DesktopBuildTarget } from './desktop-build-paths.mjs'
+ import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
++import { desktopProductFilename } from './desktop-distro-config.mjs'
+ import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+ import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
+ import { withWindowsSigningStage } from './windows-signing-stage.mjs'
+@@ -585,13 +586,13 @@ export async function packageTarget(
+   } else if (target.platform === 'darwin' && !invocation.unsigned && !invocation.skipNotarization) {
+     await execute([...desktopElectronBuilderArguments(target, true), '--config.mac.notarize=false'], electronBuilderEnv)
+     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts'], targetEnv)
+-    const appPath = join(buildPaths.artifacts, target.arch === 'arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app')
++    const appPath = join(buildPaths.artifacts, target.arch === 'arm64' ? 'mac-arm64' : 'mac', `${desktopProductFilename(environment, 'darwin')}.app`)
+     await withMacOSNotarizationProxy(mac?.notarizationProxy,
+       () => notarizeMacOS({ appPath, ...resolveMacOSNotarizationEnvironment(environment) }), undefined, undefined, proxyEvent)
+   } else {
+     if (target.platform === 'darwin' && invocation.skipNotarization && !invocation.directory) {
+       await execute(desktopElectronBuilderArguments(target, true), electronBuilderEnv)
+-      const appPath = join(artifactsRoot, target.arch === 'arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app')
++      const appPath = join(artifactsRoot, target.arch === 'arm64' ? 'mac-arm64' : 'mac', `${desktopProductFilename(environment, 'darwin')}.app`)
+       for (const format of ['dmg', 'zip'] as const) {
+         await buildMacArtifact({ format, appPath, output: artifactsRoot })
+       }
+diff --git a/apps/desktop/scripts/prepare-cli.ts b/apps/desktop/scripts/prepare-cli.ts
+index 46e5be7817b9a9f5436d187df9e0b9354e63037b..cf85e493a02e8cf5ae6dbbd7027cfa0e7421ba3e 100644
+--- a/apps/desktop/scripts/prepare-cli.ts
++++ b/apps/desktop/scripts/prepare-cli.ts
+@@ -1,6 +1,6 @@
+ /** Package terminal launch scripts that reuse the installed Electron runtime. */
+ 
+-import { chmodSync, copyFileSync, mkdirSync } from 'node:fs'
++import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+ import { join } from 'node:path'
+ 
+ /**
+@@ -8,11 +8,23 @@ import { join } from 'node:path'
+  * @param destination - Physical runtime/cli directory prepared for the application.
+  * @param platform - Target Desktop operating system.
+  * @param cliName - Validated public command name.
++ * @param productFilename - Packaged executable basename.
+  */
+-export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux', cliName = 'dsh'): void {
++export function prepareDesktopCli(destination: string, platform: 'darwin' | 'win32' | 'linux', cliName = 'dsh', productFilename = 'DeepSeek Harness'): void {
+   const name = platform === 'win32' ? 'dsh.cmd' : 'dsh'
+   const command = join(destination, 'bin', platform === 'win32' ? `${cliName}.cmd` : cliName)
+   mkdirSync(join(destination, 'bin'), { recursive: true })
+-  copyFileSync(join(import.meta.dirname, '..', 'cli', name), command)
++  const source = join(import.meta.dirname, '..', 'cli', name)
++  if (productFilename === 'DeepSeek Harness') copyFileSync(source, command)
++  else {
++    const launcher = readFileSync(source, 'utf8')
++    if (platform === 'win32' && /[^\x20-\x7e]/u.test(productFilename)) {
++      // cmd reads batch files in the console code page. Keep the batch ASCII and the EXE path in UTF-8.
++      const bootstrap = `const { join } = require('node:path')\nconst { spawnSync } = require('node:child_process')\nconst child = spawnSync(join(__dirname, '../../../..', ${JSON.stringify(productFilename + '.exe')}), process.argv.slice(2), { stdio: 'inherit' })\nif (child.error) console.error(child.error.message)\nprocess.exitCode = child.status ?? 1\n`
++      writeFileSync(join(destination, 'bin', 'launch.cjs'), bootstrap)
++      writeFileSync(command, launcher.replace('"%~dp0..\\..\\..\\..\\DeepSeek Harness.exe"',
++        '"%~dp0..\\..\\primary-runtime\\dependencies\\node\\bin\\node.exe" "%~dp0launch.cjs"'))
++    } else writeFileSync(command, launcher.replace('DeepSeek Harness', () => productFilename))
++  }
+   if (platform !== 'win32') chmodSync(command, 0o755)
+ }
+diff --git a/apps/desktop/scripts/prepare-runtime.ts b/apps/desktop/scripts/prepare-runtime.ts
+index b1e56ecba115a6488dc1ebed1c9413ea57e53c4c..b0cee745a213688b5a7702afde543aa4531b4d2d 100644
+--- a/apps/desktop/scripts/prepare-runtime.ts
++++ b/apps/desktop/scripts/prepare-runtime.ts
+@@ -13,6 +13,7 @@ import { packagingStep } from './packaging-step.mjs'
+ import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
+ import { prepareDesktopCli } from './prepare-cli.ts'
+ import { prepareCommandLink } from './prepare-command-link.ts'
++import { desktopProductFilename } from './desktop-distro-config.mjs'
+ 
+ const BUILD_PATHS = resolveDesktopTargetBuildPaths()
+ const RUNTIME_ROOT = BUILD_PATHS.runtime
+@@ -39,7 +40,7 @@ function prepareCli({ platform, arch }: DesktopTarget): void {
+   cpSync(join(import.meta.dirname, 'node-bin'), join(RUNTIME_ROOT, 'bin'), { recursive: true })
+   chmodSync(join(RUNTIME_ROOT, 'bin', 'node'), 0o755)
+   const cli = join(RUNTIME_ROOT, 'cli')
+-  prepareDesktopCli(cli, platform, process.env.DSH_DESKTOP_DISTRO_CLI_NAME)
++  prepareDesktopCli(cli, platform, process.env.DSH_DESKTOP_DISTRO_CLI_NAME, desktopProductFilename(process.env, platform))
+   if (platform === 'darwin') {
+     const minimumVersion = execFileSync('/usr/libexec/PlistBuddy', [
+       '-c', 'Print LSMinimumSystemVersion', join(BUILD_PATHS.electron, 'Electron.app', 'Contents', 'Info.plist'),
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index 2070a0751804ca8375feb3c33a5f1a7874f6b70f..b0934d4d7c0c9930bf2abc301f5dab7442b7dd6f 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -6,13 +6,15 @@ import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts
+ import { verifyWindowsCode } from './windows-runtime-signature.mjs'
+ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
+ import { resolveDesktopPackageTarget } from './package-target.ts'
++import { desktopProductFilename } from './desktop-distro-config.mjs'
+ 
+ const paths = resolveDesktopTargetBuildPaths()
+ const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false }, 'skip-notarization': { type: 'boolean', default: false } }, allowPositionals: false })
+ const target = resolveDesktopBuildTarget()
+ const windows = target.startsWith('win-')
+ const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skipNotarization: values['skip-notarization'] }).directory
+-const { executable, resources } = unpackedDesktopPaths(artifacts, target)
++const productFilename = desktopProductFilename(process.env, windows ? 'win32' : 'darwin')
++const { executable, resources } = unpackedDesktopPaths(artifacts, target, productFilename)
+ const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
+   resolveDesktopPackageTarget(target))
+ if (windows && !values.unsigned) await verifyWindowsCode(dirname(executable))
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index ab2bb86d65d04c68cbfe5e9dacd423d713a8792a..b5c16c1c90643ae6097351021e4e4ec6bfdb26ad 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -1802,18 +1802,18 @@ export interface DesktopLocale {
+ }
+ 
+ /** Resolve Electron's locale to one shipped Desktop dictionary. */
+-export function resolveDesktopLocale(locale: string, cliName = 'dsh'): DesktopLocale {
+-  const commandCopy = (messages: DesktopMessages): DesktopMessages => cliName === 'dsh' ? messages : {
+-    ...messages,
+-    ...Object.fromEntries(Object.entries(messages).filter(([key]) => key.startsWith('cliCommand'))
+-      .map(([key, text]) => [key, text.replaceAll(/\bdsh\b/gu, cliName)])),
+-  }
++export function resolveDesktopLocale(locale: string, cliName = 'dsh', displayName = 'DeepSeek Harness'): DesktopLocale {
++  const distroCopy = (messages: DesktopMessages): DesktopMessages => cliName === 'dsh' && displayName === 'DeepSeek Harness'
++    ? messages : Object.fromEntries(Object.entries(messages).map(([key, text]) => [key,
++      (key.startsWith('cliCommand') ? text.replaceAll(/\bdsh\b/gu, cliName) : text)
++        .replaceAll('DeepSeek Harness', () => displayName),
++    ])) as DesktopMessages
+   const primary = locale.toLowerCase().split('-')[0]
+   if (primary !== undefined && Object.hasOwn(dictionaries, primary)) {
+     const id = primary as keyof typeof dictionaries
+-    return { id: id === 'zh' ? 'zh-CN' : id, messages: commandCopy(dictionaries[id]) }
++    return { id: id === 'zh' ? 'zh-CN' : id, messages: distroCopy(dictionaries[id]) }
+   }
+-  return { id: 'en', messages: commandCopy(en) }
++  return { id: 'en', messages: distroCopy(en) }
+ }
+ 
+ /**
+@@ -1822,14 +1822,16 @@ export function resolveDesktopLocale(locale: string, cliName = 'dsh'): DesktopLo
+  * @param languages - operating-system languages in preference order.
+  * @returns the supported dictionary, falling back to English.
+  */
+-export function resolveDesktopStartupLocale(preference: string | null, languages: readonly string[], cliName?: string): DesktopLocale {
++export function resolveDesktopStartupLocale(
++  preference: string | null, languages: readonly string[], cliName?: string, displayName?: string,
++): DesktopLocale {
+   const selected = preference?.toLowerCase()
+-  if (selected !== undefined && Object.hasOwn(dictionaries, selected)) return resolveDesktopLocale(selected, cliName)
++  if (selected !== undefined && Object.hasOwn(dictionaries, selected)) return resolveDesktopLocale(selected, cliName, displayName)
+   for (const language of languages) {
+     const primary = language.toLowerCase().split('-')[0]
+-    if (primary !== undefined && Object.hasOwn(dictionaries, primary)) return resolveDesktopLocale(primary, cliName)
++    if (primary !== undefined && Object.hasOwn(dictionaries, primary)) return resolveDesktopLocale(primary, cliName, displayName)
+   }
+-  return resolveDesktopLocale('en', cliName)
++  return resolveDesktopLocale('en', cliName, displayName)
+ }
+ 
+ /** Replace named placeholders in one locale-owned message. */
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 2b108f38544a681e0f318f32ade49a3a097924f6..a981e2d88229ffc5845d3df4fee06c117d7c286a 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -78,10 +78,11 @@ import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
+ import { DesktopTray } from './tray.ts'
+ import { DesktopBackgroundNotice } from './background-notice.ts'
+ 
+-const distro: { dshDesktopDataName?: string; dshDesktopCliName?: string } = app.isPackaged
++const distro: { dshDesktopDataName?: string; dshDesktopCliName?: string; dshDesktopDisplayName?: string } = app.isPackaged
+   ? JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')) : {}
+ const distroDataName = distro.dshDesktopDataName
+ const cliName = distro.dshDesktopCliName
++const displayName = distro.dshDesktopDisplayName
+ if (distroDataName !== undefined) {
+   const explicitUserData = app.commandLine.getSwitchValue('user-data-dir')
+   const userData = explicitUserData ? resolve(explicitUserData) : join(app.getPath('appData'), distroDataName)
+@@ -128,7 +129,7 @@ if (process.platform === 'linux' && app.isPackaged) {
+ }
+ 
+ function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
+-  return resolveDesktopLocale(windowsLanguage ?? app.getLocale(), cliName)
++  return resolveDesktopLocale(windowsLanguage ?? app.getLocale(), cliName, displayName)
+ }
+ /** Quit without the task confirmation; the caller has already decided the application must stop. */
+ function quitWithoutConfirmation(): void {
+@@ -308,6 +309,7 @@ function platformLoginUrl(authorizeUrl: string): string {
+ 
+ function createWindow(preload: string, show = false, primary = false): BrowserWindow {
+   const window = new BrowserWindow({
++    ...(displayName === undefined ? {} : { title: displayName }),
+     width: 1280,
+     height: 820,
+     minWidth: 520,
+@@ -502,7 +504,7 @@ async function main(): Promise<void> {
+     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
+   const systemLanguages = app.getPreferredSystemLanguages()
+   let locale = windowsLanguage === undefined
+-    ? resolveDesktopStartupLocale(null, systemLanguages, cliName) : resolveDesktopLocale(windowsLanguage, cliName)
++    ? resolveDesktopStartupLocale(null, systemLanguages, cliName, displayName) : resolveDesktopLocale(windowsLanguage, cliName, displayName)
+   windowsLanguage = locale.id
+   let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
+   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
+@@ -996,7 +998,7 @@ async function main(): Promise<void> {
+     const window = mainWindow
+     if (window === undefined || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
+       || typeof next !== 'string') return
+-    const current = resolveDesktopStartupLocale(next, systemLanguages)
++    const current = resolveDesktopStartupLocale(next, systemLanguages, cliName, displayName)
+     writeDesktopLocaleCache(app.getPath('userData'), current.id)
+     if (current.id === locale.id) return
+     locale = current
+@@ -1301,7 +1303,7 @@ async function main(): Promise<void> {
+   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
+     : join(process.resourcesPath, 'icon.png')
+   app.setAboutPanelOptions({
+-    applicationName: 'DeepSeek Harness',
++    applicationName: displayName ?? 'DeepSeek Harness',
+     applicationVersion: app.getVersion(),
+     // The release has no separate build number; omit Electron's bundle version.
+     version: '',
+@@ -1390,7 +1392,7 @@ async function main(): Promise<void> {
+       // The hidden Quit menu item registers Ctrl+Q for the custom Linux caption.
+       if (process.platform === 'linux') return [...windowsDevToolsShortcuts, { ...quitMenuItem(), visible: false }]
+       return [{
+-        label: darwin ? app.name : currentDesktopLocale().messages.application,
++        label: darwin ? displayName ?? (distroDataName === undefined ? app.name : 'DeepSeek Harness') : currentDesktopLocale().messages.application,
+         submenu: [...applicationItems(), devToolsF12Shortcut],
+       }, ...platformMenus()]
+     }
+@@ -1696,7 +1698,7 @@ async function main(): Promise<void> {
+     const state = await readWelcomeState()
+     if (isQuitting() || backend.state.phase !== 'ready') return
+     nativeTheme.themeSource = state.themePreference
+-    locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
++    locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages, cliName, displayName)
+     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
+     windowsLanguage = locale.id
+     refreshApplicationMenu()
+diff --git a/apps/desktop/tests/cli-launcher.spec.ts b/apps/desktop/tests/cli-launcher.spec.ts
+index 1a03a92651988e11c80bb8f134e23cd56de9a0fc..a9e493060165e3ca81b43261cd2d4357d2b15f1e 100644
+--- a/apps/desktop/tests/cli-launcher.spec.ts
++++ b/apps/desktop/tests/cli-launcher.spec.ts
+@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
+ import { expect, it, onTestFinished } from 'vitest'
+ import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
+ 
+-function fixture(cliName = 'dsh') {
++function fixture(cliName = 'dsh', productFilename = 'DeepSeek Harness') {
+   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-cli-launcher-')))
+   const children: ChildProcessWithoutNullStreams[] = []
+   const exits: Promise<unknown>[] = []
+@@ -24,12 +24,16 @@ function fixture(cliName = 'dsh') {
+   if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') throw new Error(`unsupported test host ${platform}`)
+   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
+   const cli = join(resources, 'runtime', 'cli')
+-  prepareDesktopCli(cli, platform, cliName)
+-  const executablePath = { darwin: ['Contents', 'MacOS', 'DeepSeek Harness'], linux: ['deepseek-harness'], win32: ['DeepSeek Harness.exe'] }[platform]
++  prepareDesktopCli(cli, platform, cliName, productFilename)
++  const executablePath = { darwin: ['Contents', 'MacOS', productFilename], linux: ['deepseek-harness'], win32: [`${productFilename}.exe`] }[platform]
+   const electron = join(application, ...executablePath)
+   mkdirSync(dirname(electron), { recursive: true })
+-  if (platform === 'win32') copyFileSync(process.execPath, electron)
+-  else symlinkSync(process.execPath, electron)
++  if (platform === 'win32') {
++    copyFileSync(process.execPath, electron)
++    const supportNode = join(resources, 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe')
++    mkdirSync(dirname(supportNode), { recursive: true })
++    copyFileSync(process.execPath, supportNode)
++  } else symlinkSync(process.execPath, electron)
+   const entry = join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+   mkdirSync(dirname(entry), { recursive: true })
+   writeFileSync(join(dirname(entry), 'package.json'), '{"type":"module"}\n')
+@@ -83,6 +87,14 @@ it('runs the packaged CLI through its configured command name', async () => {
+   expect(JSON.parse(run.stdout())).toMatchObject({ args: ['--version'] })
+ })
+ 
++it('forwards to an executable with a configured non-ASCII product name', async () => {
++  const f = fixture('acme-kit', 'Acme试做版')
++  const run = f.start(['--version'])
++  run.child.stdin.end()
++  expect(await run.closed, run.stderr()).toBe(23)
++  expect(JSON.parse(run.stdout())).toMatchObject({ args: ['--version'] })
++})
++
+ it.skipIf(process.platform === 'win32')('resolves chained command symlinks without expanding argument contents', async () => {
+   const f = fixture()
+   const link = join(f.root, 'command-link')
+diff --git a/scripts/client-build-environment.ts b/scripts/client-build-environment.ts
+index 164d55bf312a1f80eb0f5a98ba9b009719dea15c..952c3be61228d5bc90d427a62b505f738e55cc5d 100644
+--- a/scripts/client-build-environment.ts
++++ b/scripts/client-build-environment.ts
+@@ -212,7 +212,9 @@ export function resolveClientBuildEnvironment(
+   if (version === undefined) {
+     throw new Error(`${CLIENT_VERSION_VARIABLE} is required for the ${profile} client build profile`)
+   }
++  const desktopTitle = environment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
+   return {
++    ...(desktopTitle === undefined ? {} : { DSH_CLIENT_TITLE: desktopTitle }),
+     DSH_CLIENT_COMMIT_HASH: commitHash,
+     DSH_CLIENT_VERSION: version,
+     ...(profile === 'official' ? OFFICIAL_CLIENT_BUILD_ENVIRONMENT : {
+-- 
+2.52.0.windows.1
+

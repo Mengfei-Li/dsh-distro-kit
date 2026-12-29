@@ -1,0 +1,96 @@
+From ea96ce9bad11f096a3ff218b2314dc08b0a6b9ee Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 21:27:50 +0000
+Subject: [PATCH] kit(installer-registration): keep foreign shortcuts and clear
+ owned distro registrations
+
+
+diff --git a/apps/desktop/installer/uninstall.nsh b/apps/desktop/installer/uninstall.nsh
+index 9407d49734d5144d6b780f89f12e5898cc5e8505..b5792a776dc9691cce1c963c949fc79438893da0 100644
+--- a/apps/desktop/installer/uninstall.nsh
++++ b/apps/desktop/installer/uninstall.nsh
+@@ -161,6 +161,11 @@ FunctionEnd
+ !define /ifndef DSH_COMMAND_OWNER_KEY "Software\DeepSeekHarness\Command"
+ !define /ifndef DSH_PROTOCOL_KEY "Software\Classes\dsh"
+ !define /ifndef DSH_COMMAND_MUTEX "default"
++!ifdef DSH_DISTRO_CLI_NAME
++  !define DSH_COMMAND_CLI_ARGUMENT '-CliName "${DSH_DISTRO_CLI_NAME}"'
++!else
++  !define DSH_COMMAND_CLI_ARGUMENT ""
++!endif
+ Function un.CleanRegistration
+   ${If} ${isUpdated}
+     Return
+@@ -194,7 +199,7 @@ Function un.RunRegistrationCleanup
+   File /oname=$PLUGINSDIR\command-path.ps1 "${__FILEDIR__}\..\scripts\command-path.ps1"
+   File /oname=$PLUGINSDIR\uninstall-registration.ps1 "${__FILEDIR__}\..\scripts\uninstall-registration.ps1"
+   Delete "$PLUGINSDIR\registration-report.txt"
+-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall-registration.ps1" -Directory "$INSTDIR" -ExecutableName "${APP_EXECUTABLE_FILENAME}" -EnvironmentKey "${DSH_COMMAND_ENVIRONMENT_KEY}" -OwnerKey "${DSH_COMMAND_OWNER_KEY}" -ProtocolKey "${DSH_PROTOCOL_KEY}" -ReportPath "$PLUGINSDIR\registration-report.txt" -MutexName "${DSH_COMMAND_MUTEX}" -UnownedMarker "$PLUGINSDIR\unowned-path" $UnRegistrationArguments'
++  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall-registration.ps1" -Directory "$INSTDIR" -ExecutableName "${APP_EXECUTABLE_FILENAME}" -EnvironmentKey "${DSH_COMMAND_ENVIRONMENT_KEY}" -OwnerKey "${DSH_COMMAND_OWNER_KEY}" -ProtocolKey "${DSH_PROTOCOL_KEY}" -ReportPath "$PLUGINSDIR\registration-report.txt" -MutexName "${DSH_COMMAND_MUTEX}" -UnownedMarker "$PLUGINSDIR\unowned-path" ${DSH_COMMAND_CLI_ARGUMENT} $UnRegistrationArguments'
+   Pop $0
+   Pop $1
+   System::Call '$PLUGINSDIR\window-frame.dll::UninstallImport(p $UnSession, w "$PLUGINSDIR\registration-report.txt") ?c'
+diff --git a/apps/desktop/scripts/uninstall-registration.ps1 b/apps/desktop/scripts/uninstall-registration.ps1
+index 6dd01815d66bca2dae2eabd6acc5926e9f624e94..8a605c964c8dd188113f66f089393234c2c79291 100644
+--- a/apps/desktop/scripts/uninstall-registration.ps1
++++ b/apps/desktop/scripts/uninstall-registration.ps1
+@@ -6,6 +6,7 @@ param([Parameter(Mandatory)][string]$Directory,
+     [Parameter(Mandatory)][string]$ProtocolKey,
+     [Parameter(Mandatory)][string]$ReportPath,
+     [string]$MutexName,
++    [ValidatePattern('^[a-z0-9]+(?:[-_][a-z0-9]+)*$')][string]$CliName,
+     [switch]$UnownedOnly,
+     [string]$UnownedMarker,
+     [string]$DesktopLink,
+@@ -22,6 +23,11 @@ try {
+         $MutexName = 'Global\DeepSeekHarness.Command.' + $sid
+     }
+     $options = @{ EnvironmentKey=$EnvironmentKey; OwnerKey=$OwnerKey; MachinePath=''; MutexName=$MutexName }
++    if ($CliName -and $CliName -cne 'dsh') {
++        $options.OwnerKey = "Software\DeepSeekHarness\Commands\$CliName"
++        $options.PathMutexName = $MutexName
++        $options.MutexName = "$MutexName.$CliName"
++    }
+     $command = Join-Path $Directory 'resources\runtime\cli\bin'
+     $state = Invoke-DshCommandPath -Request @{operation='inspect'; directory=$command} @options
+     if ($UnownedOnly) {
+diff --git a/apps/desktop/scripts/windows-directory-installer.mjs b/apps/desktop/scripts/windows-directory-installer.mjs
+index bb1f27dcd8de1b9cf7fbabf0c285de7536c34d4b..ef8c1d426ab5e21647a99aad54035d6b8b0f2707 100644
+--- a/apps/desktop/scripts/windows-directory-installer.mjs
++++ b/apps/desktop/scripts/windows-directory-installer.mjs
+@@ -96,6 +96,10 @@ export function installWindowsDirectoryInstaller() {
+     if (dataName !== undefined) adapted = `!define DSH_DISTRO_DATA_NAME "${dataName}"\n${adapted}`
+     const displayName = this.packager.config.extraMetadata?.dshDesktopDisplayName
+     if (displayName !== undefined) adapted = `!define DSH_DISTRO_INSTALLER_DISPLAY_NAME "${displayName}"\n${adapted}`
++    const scheme = this.packager.config.extraMetadata?.dshDesktopProtocolScheme
++    if (scheme !== undefined) adapted = `!define DSH_PROTOCOL_KEY "Software\\Classes\\${scheme}"\n${adapted}`
++    const cliName = this.packager.config.extraMetadata?.dshDesktopCliName
++    if (cliName !== undefined) adapted = `!define DSH_DISTRO_CLI_NAME "${cliName}"\n${adapted}`
+     return `!define DSH_UPDATER_CACHE_NAME "${this.packager.appInfo.updaterCacheDirName}"\n!define DSH_SEVENZIP_PATH "${tool}"\n!define DSH_SEVENZIP_LICENSE_DIR "${dirname(dirname(sourceTool))}"\n${await compute.call(this, adapted, ...args)}`
+   }
+ }
+@@ -141,7 +145,7 @@ export function directoryUninstaller(source) {
+     if (shortcut < 0 || removed < 0) throw new Error('NSIS uninstaller shortcut template changed')
+     normalized = normalized.slice(0, shortcut) + `      StrCpy $R1 1
+       \${IfNot} \${isUpdated}
+-        System::Call '$PLUGINSDIR\\window-frame.dll::UninstallOwnsShortcut(w "${link}", w "$INSTDIR\\\${APP_EXECUTABLE_FILENAME}") i.r1 ?c'
++        System::Call '$PLUGINSDIR\\window-frame.dll::UninstallOwnsShortcut(w "${link}", w "$INSTDIR\\\${APP_EXECUTABLE_FILENAME}") i.R1 ?c'
+       \${EndIf}
+       \${If} $R1 == 1
+ ${normalized.slice(shortcut, removed + deletion.length)}
+diff --git a/apps/desktop/tests/windows-directory-installer.spec.ts b/apps/desktop/tests/windows-directory-installer.spec.ts
+index ccbd392c8d92d4daffd3cc31b31549bfef631bd1..40008138ad310e3c779933ac7873a2b0b025a10d 100644
+--- a/apps/desktop/tests/windows-directory-installer.spec.ts
++++ b/apps/desktop/tests/windows-directory-installer.spec.ts
+@@ -27,6 +27,8 @@ it('keeps data cleanup out of the upstream template while retaining application
+   expect(adapted).toContain('Goto dshUninstallFinished')
+   expect(adapted.indexOf('Goto dshUninstallFinished')).toBeLessThan(adapted.indexOf('WinShell::UninstAppUserModelId'))
+   expect(adapted).toContain('Call un.FinishCleanup')
++  expect(adapted).toContain('UninstallOwnsShortcut(w "$oldDesktopLink", w "$INSTDIR\\${APP_EXECUTABLE_FILENAME}") i.R1 ?c')
++  expect(adapted).toContain('UninstallOwnsShortcut(w "$oldStartMenuLink", w "$INSTDIR\\${APP_EXECUTABLE_FILENAME}") i.R1 ?c')
+   expect(adapted).toContain('UninstallNote')
+   expect(adapted).not.toContain('RMDir /r "$APPDATA')
+   expect(adapted).toContain('!insertmacro customUnInstall')
+-- 
+2.52.0.windows.1
+

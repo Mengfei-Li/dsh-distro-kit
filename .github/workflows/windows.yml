@@ -1,0 +1,60 @@
+name: Verify unsigned Acme test build on Windows
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Select a short work path on the runner
+        shell: pwsh
+        run: |
+          $drive = Get-PSDrive -PSProvider FileSystem |
+            Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and $_.Free -ge 12GB } |
+            Sort-Object Free -Descending | Select-Object -First 1
+          if (!$drive) { throw 'The runner needs a local drive with at least 12 GiB free for this test build.' }
+          $work = Join-Path $drive.Root "dk-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+          "KIT_WORK=$work" >> $env:GITHUB_ENV
+          "PNPM_CONFIG_STORE_DIR=$(Join-Path $work 'pnpm')" >> $env:GITHUB_ENV
+          "ELECTRON_CACHE=$(Join-Path $work 'electron')" >> $env:GITHUB_ENV
+          "ELECTRON_BUILDER_CACHE=$(Join-Path $work 'builder')" >> $env:GITHUB_ENV
+      - name: Install pinned pnpm
+        shell: pwsh
+        run: |
+          npm install -g pnpm@11.28.5
+          if ($LASTEXITCODE -ne 0 -or (pnpm --version) -ne '11.28.5') { throw 'Expected pnpm 11.28.5' }
+      - name: Build unsigned test installer
+        run: node kit.mjs build --config examples/acme/distro.json --work "$env:KIT_WORK"
+      - name: Inspect test installer
+        run: node kit.mjs verify --config examples/acme/distro.json --work "$env:KIT_WORK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: acme-windows-x64-unsigned-test-evidence
+          retention-days: 7
+          path: |
+            ${{ env.KIT_WORK }}/dist/distro-*/SHA256SUMS.txt
+            ${{ env.KIT_WORK }}/dist/distro-*/build.json
+            ${{ env.KIT_WORK }}/dist/distro-*/NOTICE
+            ${{ env.KIT_WORK }}/dist/distro-*/LICENSE
+            ${{ env.KIT_WORK }}/dist/distro-*/LICENSES/*.md
+            ${{ env.KIT_WORK }}/dist/distro-*/LICENSES/*.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() && env.KIT_WORK != ''
+        with:
+          name: build-logs
+          retention-days: 7
+          path: ${{ env.KIT_WORK }}/.dsh-kit/*/logs/
+          if-no-files-found: ignore
+          include-hidden-files: true

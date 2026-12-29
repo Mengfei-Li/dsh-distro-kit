@@ -1,0 +1,66 @@
+From 5b40ac1b45ffb788ed142bb99d5aaba60dee21eb Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 21:13:16 +0000
+Subject: [PATCH] kit(package-locale-copy): use distro names in first-party
+ package catalog copy
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-package-copy.mjs b/apps/desktop/scripts/desktop-distro-package-copy.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b41f7e959acf3c7a5d7ace0a2f7582ca4dc4c729
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-distro-package-copy.mjs
+@@ -0,0 +1,29 @@
++import { glob, readFile, writeFile } from 'node:fs/promises'
++import { join } from 'node:path'
++
++const productName = /\bDeepSeek Harness\b|\b(?:HARNESS|Harness|DSH)\b(?! SDK\b)/gu
++
++/**
++ * Rebrand catalog copy in a materialized runtime before it is inventoried.
++ * @param {string} root desktop runtime root
++ * @param {string | undefined} brand publisher display name
++ */
++export async function brandDesktopPackageCopy(root, brand) {
++  if (brand === undefined) return
++  const packages = join(root, 'node_modules', '@deepseek-ai')
++  for await (const path of glob('dsh*/locale/*.json', { cwd: packages })) {
++    const file = join(packages, path)
++    const locale = JSON.parse(await readFile(file, 'utf8'))
++    if (locale.meta === undefined) continue
++    let changed = false
++    for (const key of ['title', 'description']) {
++      const original = locale.meta[key]
++      if (typeof original !== 'string' || /copyright|licen[sc]e/iu.test(original)) continue
++      const branded = original.replace(productName, () => brand)
++      if (branded === original) continue
++      locale.meta[key] = branded
++      changed = true
++    }
++    if (changed) await writeFile(file, `${JSON.stringify(locale, null, 2)}\n`)
++  }
++}
+diff --git a/apps/desktop/scripts/prepare-dsh.ts b/apps/desktop/scripts/prepare-dsh.ts
+index b81a4b8853e893c5025502b5925e634cdcfcbc9f..51e0cb6dcd485ca97922591bda565f460f1b512b 100644
+--- a/apps/desktop/scripts/prepare-dsh.ts
++++ b/apps/desktop/scripts/prepare-dsh.ts
+@@ -23,6 +23,7 @@ import {
+ import { smokePrimaryRuntime } from './prepare-primary-runtime.ts'
+ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
+ import { prepareRuntimeManifests } from './prepare-runtime-manifests.ts'
++import { brandDesktopPackageCopy } from './desktop-distro-package-copy.mjs'
+ import { prepareRuntimePatches, verifyRuntimePatches } from './prepare-runtime-patches.ts'
+ import { officialReportingPatch } from './official-reporting-patch.ts'
+ import type { DesktopBundleInput } from './prepare-package-set.ts'
+@@ -233,6 +234,8 @@ async function main(): Promise<void> {
+       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:dsh-native', () => signMacOSRuntime(DSH_OUTPUT_ROOT, resolveDesktopAppId(process.env), resolveMacOSSigningEnvironment(process.env), target.arch, cacheDirectory))
+       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:primary-native', () => signMacOSRuntime(join(RUNTIME_ROOT, 'primary-runtime'), resolveDesktopAppId(process.env), resolveMacOSSigningEnvironment(process.env), target.arch, cacheDirectory, 'primary'))
+     }
++    await brandDesktopPackageCopy(DSH_OUTPUT_ROOT, process.env.DSH_DESKTOP_DISTRO_CLIENT_BRAND_NAME
++      ?? process.env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? process.env.DSH_DESKTOP_DISTRO_PRODUCT_NAME)
+     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:manifests', () => prepareRuntimeManifests(DSH_OUTPUT_ROOT))
+     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:primary-smoke', async () => smokePrimaryRuntime(join(RUNTIME_ROOT, 'primary-runtime')))
+     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:write-descriptor', async () => {
+-- 
+2.52.0.windows.1
+

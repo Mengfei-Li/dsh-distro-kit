@@ -1,0 +1,16 @@
+{
+  "name": "dsh-distro-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "dsh-distro-kit": "./kit.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

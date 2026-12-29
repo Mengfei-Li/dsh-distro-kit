@@ -1,0 +1,156 @@
+From 6eb11a57cd3b1bdd9b0415ad56ef1757f34920cd Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Fri, 04 Dec 2026 02:30:22 +0000
+Subject: [PATCH] kit(installer-copy): apply the display name to installer copy
+
+Render NSIS language strings with the selected display name and compile the native installer headers with the same value. Official builds keep the original language resources and native name.
+
+diff --git a/apps/desktop/installer/display-name.h b/apps/desktop/installer/display-name.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbaad47cd20a463631fc134de7314d499d015617
+--- /dev/null
++++ b/apps/desktop/installer/display-name.h
+@@ -0,0 +1,5 @@
++#pragma once
++
++#ifndef DSH_INSTALLER_DISPLAY_NAME
++#define DSH_INSTALLER_DISPLAY_NAME L"DeepSeek Harness"
++#endif
+diff --git a/apps/desktop/installer/extract-report.h b/apps/desktop/installer/extract-report.h
+index cdfbbad22b339d208f548b8542c432ad2efa7492..d8133cf511c3f3aa0e8b32c48c10e6d9b0b8f001 100644
+--- a/apps/desktop/installer/extract-report.h
++++ b/apps/desktop/installer/extract-report.h
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <string>
+ #include <vector>
++#include "display-name.h"
+ 
+ namespace extract_report {
+ 
+@@ -114,7 +115,7 @@ inline std::wstring Headline(int code, const std::wstring& output, const std::ws
+ 
+ inline std::wstring Compose(int code, const std::wstring& archive, const std::wstring& destination, const std::wstring& output,
+                             const std::wstring& timestamp, const std::wstring& windowsVersion) {
+-    std::wstring report = L"DeepSeek Harness installer: extraction failed\r\n";
++    std::wstring report = DSH_INSTALLER_DISPLAY_NAME L" installer: extraction failed\r\n";
+     report += L"Time: " + timestamp + L"\r\n";
+     report += L"Result: " + DescribeResult(code) + L"\r\n";
+     report += L"Archive: " + archive + L"\r\n";
+diff --git a/apps/desktop/installer/restart-banner.h b/apps/desktop/installer/restart-banner.h
+index e9d403b514cbb1c501cf152811a0b161fe21a16a..a78c62cc0622b98b1096497bc08b5bafd2d30d70 100644
+--- a/apps/desktop/installer/restart-banner.h
++++ b/apps/desktop/installer/restart-banner.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include <algorithm>
+ #include <new>
++#include "display-name.h"
+ #include "restart-text.h"
+ namespace restart_banner {
+ constexpr wchar_t stateKey[] = L"HarnessInstaller.RestartBanner";
+@@ -113,7 +114,7 @@ static void InstallerStyleRestartBanner(HWND window, LPCWSTR text,
+         (outer.top + outer.bottom - newHeight) / 2, newWidth, newHeight, SWP_NOACTIVATE | SWP_NOZORDER);
+     const HWND title = GetDlgItem(window, restart_banner::titleId);
+     SetWindowLongPtrW(title, GWL_STYLE, (GetWindowLongPtrW(title, GWL_STYLE) & ~SS_TYPEMASK) | SS_LEFT | SS_NOPREFIX);
+-    SetWindowTextW(title, L"DeepSeek Harness");
++    SetWindowTextW(title, DSH_INSTALLER_DISPLAY_NAME);
+     SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(state->titleFont), FALSE);
+     SetWindowPos(title, nullptr, padding + iconSize + gap, (height - textHeight) / 2,
+         width - 2 * padding - gap - iconSize, titleHeight, SWP_NOZORDER | SWP_SHOWWINDOW);
+diff --git a/apps/desktop/installer/restart-status.h b/apps/desktop/installer/restart-status.h
+index d19ea79921ed5b81d1495ac7f057d005a4f43fd7..1d062da1dd5936fd3f610b760ae26d8b3fd8f804 100644
+--- a/apps/desktop/installer/restart-status.h
++++ b/apps/desktop/installer/restart-status.h
+@@ -122,7 +122,7 @@ extern "C" void CALLBACK ShowRestartStatusW(HWND, HINSTANCE instance, LPWSTR raw
+     layout.dialog.cy = 50;
+     HWND window = CreateDialogIndirectParamW(instance, &layout.dialog, nullptr, restart_status::Dialog, 0);
+     if (!window) return;
+-    SetWindowTextW(window, L"DeepSeek Harness");
++    SetWindowTextW(window, DSH_INSTALLER_DISPLAY_NAME);
+     const DWORD style = WS_CHILD | WS_VISIBLE;
+     HWND image = CreateWindowW(L"STATIC", L"", style | SS_ICON, 0,0,0,0, window,
+         reinterpret_cast<HMENU>(restart_banner::iconId), instance, nullptr);
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index b9563a9bf765747f366f95430d9cce0d16c2e06f..2fb503fd89dda2b7af75892652dc09108b4e9224 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -147,12 +147,14 @@ export function createElectronBuilderConfig(
+     electronFuses: { runAsNode: true },
+     beforeBuild: async () => {
+       if (resolvedPlatform !== 'win32') return true
++      const installerDisplayName = displayName === 'DeepSeek Harness' ? undefined : displayName
+       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
+-        '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
++        '-OutputDirectory', join(buildPaths.root, 'installer-ui'),
++        ...(installerDisplayName === undefined ? [] : ['-DisplayName', installerDisplayName])], {
+         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
+       })
+-      const strings = renderInstallerStrings(readInstallerLocales()).replaceAll('DeepSeek Harness', () => displayName)
++      const strings = renderInstallerStrings(readInstallerLocales(), installerDisplayName)
+       const caption = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME === undefined ? '' : `Caption "${displayName}"\n`
+       await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), strings + caption, 'utf8')
+       if (windowsSigner !== undefined) {
+diff --git a/apps/desktop/scripts/installer-locales.d.mts b/apps/desktop/scripts/installer-locales.d.mts
+index 1cb1b8ad932b67a44394383fa1c17439cd283b36..966967ddc54894ed3e7e67ce68cbce19b74b7937 100644
+--- a/apps/desktop/scripts/installer-locales.d.mts
++++ b/apps/desktop/scripts/installer-locales.d.mts
+@@ -22,4 +22,4 @@ export function readInstallerLocales(directory?: string): InstallerLocale[]
+  * @param locales - All configured languages or one isolated native-test language.
+  * @returns UTF-8 NSIS source with literal text escaped.
+  */
+-export function renderInstallerStrings(locales: InstallerLocale[]): string
++export function renderInstallerStrings(locales: InstallerLocale[], displayName?: string): string
+diff --git a/apps/desktop/scripts/installer-locales.mjs b/apps/desktop/scripts/installer-locales.mjs
+index 5785a990216ebc6b950fa38abe199b7d8ce3f9b8..7c40c23d9f08bbc2077f94a15dba6ef1c97fc7f0 100644
+--- a/apps/desktop/scripts/installer-locales.mjs
++++ b/apps/desktop/scripts/installer-locales.mjs
+@@ -62,13 +62,14 @@ export function readInstallerLocales(directory = defaultDirectory) {
+ /**
+  * Generate guarded NSIS LangString declarations from validated JSON resources.
+  * @param {ReturnType<typeof readInstallerLocales>} locales - Resources for all languages or one isolated native-test build.
++ * @param {string} [displayName] - Optional product display name for installer copy.
+  * @returns {string} UTF-8 NSIS source, with literal dollar signs, quotes and line breaks escaped.
+  */
+-export function renderInstallerStrings(locales) {
++export function renderInstallerStrings(locales, displayName) {
+   const escape = (/** @type {string} */ text) => text.replace(/\$|"|\r|\n/gu, character => ({ '$': '$$', '"': '$\\"', '\r': '$\\r', '\n': '$\\n' })[character])
+   return '; Generated from installer/locales/*.json.\n' + locales.map(locale =>
+     `!ifdef LANG_${locale.nsisLanguage}\n` + Object.entries(locale.strings).map(([key, text]) =>
+-      `LangString ${key} \${LANG_${locale.nsisLanguage}} "${escape(text)}"\n`).join('') + '!endif\n').join('')
++      `LangString ${key} \${LANG_${locale.nsisLanguage}} "${escape(displayName === undefined ? text : text.replaceAll('DeepSeek Harness', () => displayName))}"\n`).join('') + '!endif\n').join('')
+ }
+ 
+ if (import.meta.main) {
+diff --git a/apps/desktop/scripts/prepare-windows-installer.ps1 b/apps/desktop/scripts/prepare-windows-installer.ps1
+index 7aee3631cb05f51c0640384fef230d9b15cbb627..97a60bec0b9995cfc6d4dce532aefe1fa30f0f4d 100644
+--- a/apps/desktop/scripts/prepare-windows-installer.ps1
++++ b/apps/desktop/scripts/prepare-windows-installer.ps1
+@@ -1,6 +1,6 @@
+ ﻿<# Compile the x86 DWM helper and raster assets embedded in the NSIS installer. #>
+ [CmdletBinding()]
+-param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly)
++param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$TestProgress, [switch]$CompileProgressOnly, [string]$DisplayName)
+ $ErrorActionPreference = 'Stop'
+ $installerRoot = Join-Path $PSScriptRoot '../installer'
+ $output = [IO.Path]::GetFullPath($OutputDirectory)
+@@ -13,7 +13,14 @@ $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudi
+ if (-not $visualStudio) { throw 'Visual Studio C++ Build Tools are missing.' }
+ $vcvars = Join-Path $visualStudio 'VC/Auxiliary/Build/vcvars32.bat'
+ $compileScript = Join-Path $output 'compile-frame.cmd'
+-$compileLines = @('@echo off', ('call "{0}" >nul' -f $vcvars), 'if errorlevel 1 exit /b %errorlevel%', ('cl /nologo /LD /MT /O1 /W4 /WX /EHsc "{0}" /Fo"{1}" /link /OUT:"{2}" /IMPLIB:"{3}" user32.lib gdi32.lib comdlg32.lib comctl32.lib dwmapi.lib gdiplus.lib ole32.lib shell32.lib uuid.lib advapi32.lib' -f $source, (Join-Path $output 'window-frame.obj'), $library, (Join-Path $output 'window-frame.lib')))
++$displayFlag = ''
++if ($DisplayName) {
++    $displayHeader = Join-Path $output 'distro-display-name.h'
++    $nameLiteral = $DisplayName.Replace('\', '\\').Replace('"', '\"')
++    [IO.File]::WriteAllText($displayHeader, "#define DSH_INSTALLER_DISPLAY_NAME L`"$nameLiteral`"`r`n", [Text.UTF8Encoding]::new($true))
++    $displayFlag = ' /FI"{0}"' -f $displayHeader
++}
++$compileLines = @('@echo off', ('call "{0}" >nul' -f $vcvars), 'if errorlevel 1 exit /b %errorlevel%', ('cl /nologo /LD /MT /O1 /W4 /WX /EHsc{4} "{0}" /Fo"{1}" /link /OUT:"{2}" /IMPLIB:"{3}" user32.lib gdi32.lib comdlg32.lib comctl32.lib dwmapi.lib gdiplus.lib ole32.lib shell32.lib uuid.lib advapi32.lib' -f $source, (Join-Path $output 'window-frame.obj'), $library, (Join-Path $output 'window-frame.lib'), $displayFlag))
+ [IO.File]::WriteAllLines($compileScript, $compileLines, [Text.Encoding]::Default)
+ & $env:ComSpec /d /c $compileScript
+ if ($LASTEXITCODE -ne 0) { throw 'Native installer helper compilation failed.' }
+-- 
+2.52.0.windows.1
+

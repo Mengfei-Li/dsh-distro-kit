@@ -1,0 +1,30 @@
+From 7ae0ebdf969192e0cb0408f612f8de9714793bab Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 18:37:17 +0000
+Subject: [PATCH] kit(company-metadata): keep packaged author in the extension
+ object
+
+
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 6b9730513a68918d2651ee83f7cc48f97734f9dd..8876a829b4b4286a73edac01a09a8b353d24aa65 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -60,7 +60,6 @@ export function createElectronBuilderConfig(
+   const displayName = env.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? productName
+   const protocolScheme = env.DSH_DESKTOP_DISTRO_PROTOCOL
+   const copyrightLine = env.DSH_DESKTOP_DISTRO_COPYRIGHT_LINE
+-  const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
+   const assetDir = env.DSH_DESKTOP_DISTRO_ASSET_DIR
+   const resourceAsset = name => assetDir === undefined
+     ? fileURLToPath(new URL('../resources/' + name, import.meta.url))
+@@ -68,6 +67,7 @@ export function createElectronBuilderConfig(
+   const companyName = env.DSH_DESKTOP_DISTRO_COMPANY_NAME
+   const workspaceDirectoryName = env.DSH_DESKTOP_DISTRO_WORKSPACE_DIRECTORY
+   const distroMetadata = {
++    ...(companyName === undefined ? {} : { author: { name: companyName } }),
+     ...(workspaceDirectoryName === undefined ? {} : { dshDesktopWorkspaceDirectory: workspaceDirectoryName }),
+     ...(env.DSH_DESKTOP_DISTRO_UPDATE_FEED === 'off' ? { dshDesktopUpdateFeedDisabled: true } : {}),
+     ...(env.DSH_DESKTOP_DISTRO_WELCOME_GATE === 'none' ? { dshDesktopWelcomeGate: 'none' } : {}),
+-- 
+2.52.0.windows.1
+

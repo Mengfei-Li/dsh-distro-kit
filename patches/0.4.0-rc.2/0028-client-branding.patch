@@ -1,0 +1,189 @@
+From b1771caed7047b499f823f0e7601edacd577c5c5 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 19:12:12 +0000
+Subject: [PATCH] kit(client-branding): use the distribution name and slogan
+ across packaged locales
+
+
+diff --git a/apps/desktop/scripts/desktop-distro-config.mjs b/apps/desktop/scripts/desktop-distro-config.mjs
+index 1b3464729db38c97b5ef4f556cf2f7a082271fe2..bb1b5675c568ac75a58f9690adc0099b1b2dd838 100644
+--- a/apps/desktop/scripts/desktop-distro-config.mjs
++++ b/apps/desktop/scripts/desktop-distro-config.mjs
+@@ -62,6 +62,10 @@ const validators = {
+     && value.split('.').every(part => Number(part) <= 65535),
+   displayName: filename,
+   shortcutName: filename,
++  clientBrand(value, key) {
++    fields(key, value, { name: value => value === undefined || string(value), slogan: value => value === undefined || string(value) })
++    return true
++  },
+   importFrom(value, key, root) {
+     fields(key, value, {
+       source: path => string(path) && (isAbsolute(path) || /^\$\{(?:LOCALAPPDATA|APPDATA|HOME|USERPROFILE)\}(?:[\\/]|$)/u.test(path)),
+@@ -161,6 +165,8 @@ export function applyDesktopDistroEnvironment(selected) {
+   if (config.cliName !== undefined && config.cliName !== 'dsh') environment.DSH_DESKTOP_DISTRO_CLI_NAME = config.cliName
+   if (config.productVersion !== undefined) environment.DSH_DESKTOP_DISTRO_PRODUCT_VERSION = config.productVersion
+   if (config.productName !== undefined && config.productName !== 'DeepSeek Harness') environment.DSH_DESKTOP_DISTRO_PRODUCT_NAME = config.productName
++  if (config.clientBrand?.name !== undefined) environment.DSH_DESKTOP_DISTRO_CLIENT_BRAND_NAME = config.clientBrand.name
++  if (config.clientBrand?.slogan !== undefined) environment.DSH_DESKTOP_DISTRO_CLIENT_BRAND_SLOGAN = config.clientBrand.slogan
+   if (config.importFrom !== undefined) {
+     const { module, ...settings } = config.importFrom
+     environment.DSH_DESKTOP_DISTRO_IMPORT_MODULE = resolve(dirname(path), module)
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index d1901bf322730d2002a1cd18097c602e9e58c770..6d78acdb81308c9aad9fb8e137ff5f0805bd34ce 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -951,7 +951,7 @@ export const fr = {
+   settingsMenu: 'Paramètres…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'VersionV{version}',
+-  aboutBaseVersion: 'DSH-Basis {version}',
++  aboutBaseVersion: 'Base DSH {version}',
+   firstStartImportFailed: 'Impossible d’importer les anciennes données. L’application démarrera avec un nouveau dossier de données.',
+   hideApplication: 'Masquer DeepSeek Harness',
+   hideOtherApplications: 'Masquer les autres',
+@@ -1177,7 +1177,7 @@ export const de = {
+   settingsMenu: 'Einstellungen…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
+-  aboutBaseVersion: 'Base DSH {version}',
++  aboutBaseVersion: 'DSH-Basis {version}',
+   firstStartImportFailed: 'Die bisherigen Daten konnten nicht importiert werden. Die App startet mit einem neuen Datenordner.',
+   hideApplication: 'DeepSeek Harness ausblenden',
+   hideOtherApplications: 'Andere ausblenden',
+diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
+index dd93a2356247856d4589b573a9919ef99f8dce9c..5f134067b5027d6b3530b952a922c3e2c532ea91 100644
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -21,11 +21,23 @@ function escapeHtmlText(value: string): string {
+ 
+ /** Project the public build title into the initial HTML document. */
+ function clientDocumentTitle(): Plugin {
+-  const title = escapeHtmlText(process.env.DSH_CLIENT_TITLE ?? DEFAULT_CLIENT_TITLE)
++  const brand = process.env.DSH_CLIENT_BRAND_NAME
++  const title = escapeHtmlText(process.env.DSH_CLIENT_TITLE ?? brand ?? DEFAULT_CLIENT_TITLE)
++  let outputDirectory = ''
+   return {
+     name: 'dsh-client-document-title',
+     transformIndexHtml(html) {
+-      return html.replace('<title>DSH Local Build</title>', `<title>${title}</title>`)
++      const page = html.replace('<title>DSH Local Build</title>', () => `<title>${title}</title>`)
++      if (brand === undefined) return page
++      return page.replace('name="apple-mobile-web-app-title" content="DSH"', () =>
++        `name="apple-mobile-web-app-title" content="${escapeHtmlText(brand).replaceAll('"', '&quot;')}"`)
++    },
++    configResolved(config) { outputDirectory = resolve(config.root, config.build.outDir) },
++    async writeBundle() {
++      if (brand === undefined) return
++      const path = resolve(outputDirectory, 'manifest.webmanifest')
++      const manifest = JSON.parse(await readFile(path, 'utf8'))
++      await writeFile(path, `${JSON.stringify({ ...manifest, name: brand, short_name: brand }, null, 2)}\n`)
+     },
+   }
+ }
+diff --git a/packages/client/distro-copy.ts b/packages/client/distro-copy.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c1485d922a3c3f40119031f82394405598f18de
+--- /dev/null
++++ b/packages/client/distro-copy.ts
+@@ -0,0 +1,44 @@
++import ts from 'typescript'
++import { Rolldown } from 'tsdown'
++
++const product = /\bDeepSeek Harness\b|\bHARNESS\b|\bDSH\b(?! SDK\b)/gu
++const localeModule = /(?:^|\/)(?:locale|locales)(?:\/|\.)|(?:-|\.)locales?\.[jt]sx?$/u
++
++/** Use the packaged name in first-party client copy while keeping module IDs and protocol values. */
++export function distroClientCopy(environment: NodeJS.ProcessEnv) {
++  const name = environment.DSH_CLIENT_BRAND_NAME
++  const slogan = environment.DSH_CLIENT_BRAND_SLOGAN
++  return {
++    name: 'dsh-distro-client-copy',
++    transform: {
++      order: 'pre' as const,
++      handler(code: string, id: string) {
++        if (name === undefined && slogan === undefined) return
++        const file = id.replaceAll('\\', '/')
++        if (!/\/packages\/[^/]+\/[^/]+\/(?:src|lib\/types)\//u.test(file) ||
++          (!localeModule.test(file) && !file.endsWith('/viewer-brand.js') && !file.endsWith('/viewer-brand.tsx'))) return
++        if (!/DeepSeek Harness|HARNESS|DSH|hero\.headline/u.test(code)) return
++        const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
++        const output = new Rolldown.RolldownMagicString(code)
++        let changed = false
++        function visit(node: ts.Node) {
++          if (ts.isStringLiteral(node) && ts.isPropertyAssignment(node.parent) && node === node.parent.initializer) {
++            const key = node.parent.name.getText(source).replace(/^['"]|['"]$/gu, '')
++            // Runtime requirements and attribution continue identifying the actual base, SDK, and licensors.
++            if (!/copyright|licen[sc]e|^versionsBlockedDetail$/iu.test(key)) {
++              const next = key === 'hero.headline' && slogan !== undefined ? slogan
++                : name === undefined ? node.text : node.text.replace(product, () => name)
++              if (next !== node.text) {
++                output.overwrite(node.getStart(source), node.end, JSON.stringify(next))
++                changed = true
++              }
++            }
++          }
++          node.forEachChild(visit)
++        }
++        visit(source)
++        return changed ? output : undefined
++      },
++    },
++  }
++}
+diff --git a/packages/client/tsdown.client.ts b/packages/client/tsdown.client.ts
+index ba42b8a58337faf2c1f6543b7a4adb5f15bbb71d..2c06b6d317cd6fff2b0225128f1fb4859a9c8ee0 100644
+--- a/packages/client/tsdown.client.ts
++++ b/packages/client/tsdown.client.ts
+@@ -50,6 +50,7 @@ import { CLIENT_CHUNK_FILE } from './modules/src/chunks.ts'
+ import { optionalStringArray, stripClientSuffix } from './modules/src/protocol.ts'
+ import { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS, STATIC_MODULE_MANIFEST_EXPORT } from './web/src/platform.ts'
+ import { clientBuildEnvironmentDefines, clientBuildValueDefines } from '../../scripts/client-build-environment.ts'
++import { distroClientCopy } from './distro-copy.ts'
+ import { isExperimentalPackageName } from '../../scripts/experimental-package-policy.ts'
+ import { BundleInputIsolation, physicalBundleInput } from '../../scripts/bundle-input-isolation.ts'
+ 
+@@ -362,7 +363,7 @@ function staticLinkedConfig(
+       sourcemapExcludeSources: false,
+       sourcemapPathTransform: isolation.sourcePath,
+     },
+-    plugins: [{
++    plugins: [distroClientCopy(process.env), {
+       // Resolve before tsdown's dependency plugin so the shell retains bare
+       // imports independently of npm dependency sections. The name also marks
+       // this config for the static assembly roster.
+@@ -1397,7 +1398,7 @@ function clientConfig(
+       'import.meta.env.MODE': JSON.stringify(process.env.NODE_ENV ?? 'production'),
+       'import.meta.env': JSON.stringify({ MODE: process.env.NODE_ENV ?? 'production' }),
+     },
+-    plugins: [{
++    plugins: [distroClientCopy(process.env), {
+       // Bundle purity gate (build-time mirror of the module-edge rules): the
+       // baseline and package-specific requests stay external, inline-safe wire layers
+       // inline, and every other @deepseek-ai value import is a build error — a
+diff --git a/scripts/client-build-environment.ts b/scripts/client-build-environment.ts
+index da1e819e8e20750155732bda19947cc50ae86522..35c9cf7881f6ccdcaf9f24fd968db0c928a1b509 100644
+--- a/scripts/client-build-environment.ts
++++ b/scripts/client-build-environment.ts
+@@ -213,6 +213,8 @@ export function resolveClientBuildEnvironment(
+     throw new Error(`${CLIENT_VERSION_VARIABLE} is required for the ${profile} client build profile`)
+   }
+   const bootMark = desktopEnvironment.DSH_DESKTOP_DISTRO_DISPLAY_NAME ?? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME
++  const brandName = desktopEnvironment.DSH_DESKTOP_DISTRO_CLIENT_BRAND_NAME ?? bootMark
++  const brandSlogan = desktopEnvironment.DSH_DESKTOP_DISTRO_CLIENT_BRAND_SLOGAN
+   const unsignedLabel = profile === 'local' ? desktopEnvironment.DSH_DESKTOP_DISTRO_UNSIGNED_LABEL : undefined
+   const desktopTitle = unsignedLabel === ''
+     ? desktopEnvironment.DSH_DESKTOP_DISTRO_PRODUCT_NAME ?? 'DeepSeek Harness'
+@@ -224,7 +226,8 @@ export function resolveClientBuildEnvironment(
+       DSH_CLIENT_BUILD_PROFILE: 'local',
+       ...(environment.DSH_CLIENT_GIT_DIRTY === 'true' ? { DSH_CLIENT_GIT_DIRTY: 'true' } : {}),
+     }),
+-    ...(bootMark === undefined ? {} : { DSH_CLIENT_BOOT_MARK: bootMark }),
++    ...(brandName === undefined ? {} : { DSH_CLIENT_BRAND_NAME: brandName, DSH_CLIENT_BOOT_MARK: bootMark ?? brandName }),
++    ...(brandSlogan === undefined ? {} : { DSH_CLIENT_BRAND_SLOGAN: brandSlogan }),
+     ...(desktopTitle === undefined ? {} : { DSH_CLIENT_TITLE: desktopTitle }),
+     ...(unsignedLabel === undefined ? {} : { DSH_CLIENT_UNSIGNED_LABEL: unsignedLabel }),
+     ...(desktopEnvironment.DSH_DESKTOP_DISTRO_HIDE_PREVIEW === '1' ? { DSH_CLIENT_HIDE_PREVIEW: 'true' } : {}),
+-- 
+2.52.0.windows.1
+

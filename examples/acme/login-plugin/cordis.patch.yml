@@ -1,0 +1,3 @@
+- insert:
+    - id: acme-login-demo
+      name: '@acme/login-demo'
