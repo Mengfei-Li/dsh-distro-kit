@@ -1,0 +1,94 @@
+From b96be601bc8f62d4a02b915830b8b73a6f5cbfe2 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 00:16:42 +0000
+Subject: [PATCH] kit(quiet-uninstall): wait for NSIS cleanup and propagate its
+ exit status
+
+---
+ apps/desktop/installer/QuietUninstall.ps1     | 30 +++++++++++++++++++
+ apps/desktop/installer/uninstall.nsh          |  4 +++
+ .../desktop/scripts/installer-directories.nsh |  3 ++
+ .../scripts/windows-directory-installer.mjs   |  4 ++-
+ 4 files changed, 40 insertions(+), 1 deletion(-)
+ create mode 100644 apps/desktop/installer/QuietUninstall.ps1
+
+diff --git a/apps/desktop/installer/QuietUninstall.ps1 b/apps/desktop/installer/QuietUninstall.ps1
+new file mode 100644
+index 00000000..097cb69b
+--- /dev/null
++++ b/apps/desktop/installer/QuietUninstall.ps1
+@@ -0,0 +1,30 @@
++param(
++    [Parameter(Mandatory)][string] $Uninstaller,
++    [Parameter(Mandatory)][ValidateSet('/allusers', '/currentuser')][string] $Scope
++)
++
++# The NSIS bootstrap copies itself and returns early. Run an external copy with
++# its native _?= argument so the cleanup can remove the installed original.
++$ErrorActionPreference = 'Stop'
++$status = 2
++$work = $null
++$worker = $null
++try {
++    $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("desktop-uninstall-" + (New-Guid)))
++    $worker = Join-Path $work.FullName 'uninstall.exe'
++    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Uninstaller) -Destination $worker
++    # NSIS requires _?= to be last and consumes the remaining path verbatim.
++    $process = Start-Process -FilePath $worker -ArgumentList "$Scope /S _?=$PSScriptRoot" `
++        -WorkingDirectory $work.FullName -WindowStyle Hidden -Wait -PassThru
++    $status = $process.ExitCode
++} catch {
++    Write-Error -ErrorAction Continue $_
++} finally {
++    if ($null -ne $worker) {
++        Remove-Item -LiteralPath $worker -ErrorAction SilentlyContinue
++    }
++    if ($null -ne $work) {
++        Remove-Item -LiteralPath $work.FullName -ErrorAction SilentlyContinue
++    }
++}
++exit $status
+diff --git a/apps/desktop/installer/uninstall.nsh b/apps/desktop/installer/uninstall.nsh
+index 154a8624..0b005850 100644
+--- a/apps/desktop/installer/uninstall.nsh
++++ b/apps/desktop/installer/uninstall.nsh
+@@ -104,6 +104,10 @@ Function un.FinishCleanup
+   ${EndIf}
+   ${If} $UnCleanupResult != 0
+     DetailPrint $UnReportPath
++    ${If} ${Silent}
++      SetErrorLevel 2
++      Quit
++    ${EndIf}
+     StrCpy $UnMode 3
+     StrCpy $UnHeading "$(INSTALLER_UNINSTALL_COMPLETE)"
+     StrCpy $UnBody "$(INSTALLER_UNINSTALL_REGISTRATION)"
+diff --git a/apps/desktop/scripts/installer-directories.nsh b/apps/desktop/scripts/installer-directories.nsh
+index e189f787..f8ee53d0 100644
+--- a/apps/desktop/scripts/installer-directories.nsh
++++ b/apps/desktop/scripts/installer-directories.nsh
+@@ -120,6 +120,9 @@ Var dshRecoveryStopped
+   StrCpy $INSTDIR $dshNewDirectory
+   SetOutPath $INSTDIR
+   !insertmacro installApplicationFiles
++  !ifdef INSTALLER_SOURCE_DIR
++    File /oname=QuietUninstall.ps1 "${INSTALLER_SOURCE_DIR}\QuietUninstall.ps1"
++  !endif
+   !ifdef DSH_SEVENZIP_LICENSE_DIR
+     File /oname=7zip-installer-LICENSE.txt "${DSH_SEVENZIP_LICENSE_DIR}\LICENSE.txt"
+     File /oname=7zip-installer-COPYING.txt "${DSH_SEVENZIP_LICENSE_DIR}\COPYING"
+diff --git a/apps/desktop/scripts/windows-directory-installer.mjs b/apps/desktop/scripts/windows-directory-installer.mjs
+index e7938b49..107392dc 100644
+--- a/apps/desktop/scripts/windows-directory-installer.mjs
++++ b/apps/desktop/scripts/windows-directory-installer.mjs
+@@ -72,7 +72,9 @@ export function directoryInstallerHelpers(source) {
+   ]) {
+     result = replaceOnce(result, line, `!ifndef DSH_NO_UPDATER_CACHE\n${line}\n!endif`)
+   }
+-  return result
++  return replaceOnce(result,
++    '  WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" QuietUninstallString \'"$2" $0 /S\'',
++    '  WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" QuietUninstallString \'"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\\QuietUninstall.ps1" "${UNINSTALL_FILENAME}" "$0"\'')
+ }
+ 
+ /** Install the build-only NSIS adapter without replacing electron-builder's signed bootstrap path. */

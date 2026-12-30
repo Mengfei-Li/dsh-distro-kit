@@ -25,10 +25,12 @@ window.__ModuleLoader__.load({
           ['sidebar.brand.mark', Mark],
           ['sidebar.brand.name', () => h('span', null, brand.name)],
           ['conversation.hero.brand.mark', Mark],
-          ['conversation.hero.headline', () => h('span', null, brand.slogan ?? brand.name)],
         ]) {
           slots.inject(name, () => slots.register({ name }, component))
         }
+        const headline = 'conversation.hero.headline'
+        slots.inject(headline, () => slots.register({ name: headline, id: 'distro-brand' },
+          () => h('span', null, brand.slogan ?? brand.name)))
         const frame = 'conversation.hero.frame'
         slots.inject(frame, () => slots.register({ name: frame, id: 'distro-brand' }, ({ children }) => children))
       },

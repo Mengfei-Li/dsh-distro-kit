@@ -32,6 +32,8 @@ node kit.mjs verify --config examples/acme/distro.json
 
 `verify` 静态检查自己构建或信任的安装包，核对标识、配置和部分品牌素材。若 7-Zip 装在其他位置，用 `--seven-zip` 指定 `7z.exe`。若已有同配置的试用包，可用 `--installer` 指定文件。正式发行前另做实际安装、启动、登录和联网检查。GitHub 的 Windows 工作流仅保存校验值、声明和日志。
 
+安装目录的 `LICENSES` 收录底座许可、第三方清单与套件声明，也可从「关于」打开。Windows 批量静默卸载用应用卸载项登记的 `QuietUninstallString`，它会等清理结束并传回退出码。直接执行 NSIS 卸载器并加 `/S` 仍使用 NSIS 的异步自复制入口。
+
 ## 换成自己的品牌
 
 ```powershell

@@ -1,0 +1,116 @@
+From d18113b607f3ef7cdb55268e507e4cf46f4dcfe4 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 00:16:46 +0000
+Subject: [PATCH] kit(packaged-text): reject build paths in distributed text
+ and bundles
+
+---
+ .../scripts/electron-builder-config.mjs       |  2 +
+ apps/desktop/scripts/verify-packaged-text.mjs | 78 +++++++++++++++++++
+ 2 files changed, 80 insertions(+)
+ create mode 100644 apps/desktop/scripts/verify-packaged-text.mjs
+
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 37af8ea9..d29895d4 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -33,6 +33,7 @@ import { desktopArtifactOutput, desktopTargetBuildPaths, desktopTargetPlatform,
+ import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
+ import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
+ import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
++import { verifyPackagedText } from './verify-packaged-text.mjs'
+ import { recordPackagingEvent } from './packaging-run.mjs'
+ import {
+   resolveMacOSAppUpdateFeed,
+@@ -271,6 +272,7 @@ export function createElectronBuilderConfig(
+           throw new Error(`Desktop license notice missing or changed: ${to}`)
+         }
+       }
++      if (kitRoot !== undefined) await verifyPackagedText(context.appOutDir, resourcesDir, env)
+       if (resolvedPlatform === 'darwin' && update !== undefined) {
+         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+           context.packager.appInfo.updaterCacheDirName)
+diff --git a/apps/desktop/scripts/verify-packaged-text.mjs b/apps/desktop/scripts/verify-packaged-text.mjs
+new file mode 100644
+index 00000000..74791702
+--- /dev/null
++++ b/apps/desktop/scripts/verify-packaged-text.mjs
+@@ -0,0 +1,78 @@
++import { open, readFile, readdir } from 'node:fs/promises'
++import { homedir, tmpdir } from 'node:os'
++import { delimiter, isAbsolute, join, resolve } from 'node:path'
++import { gunzipSync } from 'node:zlib'
++import { readAsar } from 'app-builder-lib/out/asar/asar.js'
++
++function normalized(text) {
++  return text.toLowerCase().replace(/%3a/gu, ':').replace(/%20/gu, ' ')
++    .replace(/%2f|%5c|[\\/]+/gu, '/')
++}
++
++function textEncoding(bytes) {
++  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf16le'
++  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf16be'
++  try {
++    const sample = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, 4096), { stream: true })
++    if (!/[\x00-\x08\x0b\x0e-\x1f]/u.test(sample)) return 'utf8'
++  } catch { /* Native programs and media are not text members. */ }
++}
++
++/** Inspect shipped text and local bundle tarballs before creating a distributable installer. */
++export async function verifyPackagedText(appRoot, resources, env = process.env) {
++  const roots = [
++    resolve(import.meta.dirname, '../../..'), homedir(), tmpdir(),
++    env.DSH_DESKTOP_PACKAGE_CACHE_DIR, env.DSH_DISTRO_KIT_ROOT,
++    ...(env.DSH_DISTRO_BUILD_PATH_ROOTS?.split(delimiter) ?? []),
++  ].filter(path => path && isAbsolute(path))
++  const prefixes = [...new Set(roots.map(path => normalized(path).replace(/\/$/u, '') + '/'))]
++  const matches = []
++  function check(bytes, name) {
++    let text
++    if (/\.(?:tgz|tar\.gz)$/iu.test(name)) {
++      text = gunzipSync(bytes).toString('utf8')
++    } else {
++      const encoding = textEncoding(bytes)
++      if (encoding === undefined) return
++      text = encoding === 'utf16be'
++        ? bytes.subarray(0, bytes.length - bytes.length % 2).swap16().toString('utf16le')
++        : bytes.toString(encoding)
++    }
++    const content = normalized(text)
++    if (prefixes.some(prefix => content.includes(prefix))) matches.push(name)
++  }
++
++  const archive = await readAsar(join(resources, 'app.asar'))
++  async function inspectArchive(files, parent = '') {
++    for (const [entry, info] of Object.entries(files)) {
++      const name = parent + entry
++      if (/^dsh\/node_modules\/@deepseek-ai\/dsh-(?:experimental-inspector(?:-profile)?|client-ui-slot-inspector)$/u.test(name)) {
++        throw new Error(`Unshipped desktop debugger found in the archive: ${name}`)
++      }
++      if (info.files) await inspectArchive(info.files, name + '/')
++      else if (!info.link && !info.unpacked) check(await archive.readFile(join(...name.split('/'))), 'app.asar/' + name)
++    }
++  }
++  await inspectArchive(archive.header.files)
++
++  async function inspectDisk(folder, parent = '') {
++    for (const item of await readdir(folder, { withFileTypes: true })) {
++      const file = join(folder, item.name)
++      const name = parent + item.name
++      if (item.isDirectory()) await inspectDisk(file, name + '/')
++      else if (item.isFile() && item.name !== 'app.asar') {
++        // Electron and runtime binaries are large. Read only their probe unless it is text.
++        const handle = await open(file)
++        try {
++          const probe = Buffer.alloc(4096)
++          const { bytesRead } = await handle.read(probe, 0, probe.length, 0)
++          if (textEncoding(probe.subarray(0, bytesRead)) || /\.(?:tgz|tar\.gz)$/iu.test(name)) {
++            check(await readFile(file), name)
++          }
++        } finally { await handle.close() }
++      }
++    }
++  }
++  await inspectDisk(appRoot)
++  if (matches.length) throw new Error(`Build-machine paths found in ${matches.length} packaged members:\n${matches.join('\n')}`)
++}

@@ -1,0 +1,39 @@
+From ec525060eb896a76b7ee90a3ccd29cd122165f11 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:08 +0000
+Subject: [PATCH] kit(acl-diagnostic-skill): make the Windows ACL diagnostic
+ skill optional
+
+---
+ packages/sandbox/sandbox-local/src/index.ts | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/packages/sandbox/sandbox-local/src/index.ts b/packages/sandbox/sandbox-local/src/index.ts
+index 923a965c..2447ec97 100644
+--- a/packages/sandbox/sandbox-local/src/index.ts
++++ b/packages/sandbox/sandbox-local/src/index.ts
+@@ -66,6 +66,7 @@ export interface Config {
+    * covering the executable runner's own failure dialect.
+    */
+   runnerFailureSignatures?: string[]
++  diagnosticSkill?: boolean
+   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
+   probeTimeoutMs?: number
+ }
+@@ -251,6 +252,7 @@ export class LocalSandboxProvider extends SandboxProvider {
+   static Config: z<Config> = z.object({
+     runnerCommand: z.array(z.string()).default([]),
+     runnerFailureSignatures: z.array(z.string()).default([]),
++    diagnosticSkill: z.boolean().default(true),
+     probeTimeoutMs: z.natural().default(5_000),
+   })
+ 
+@@ -295,7 +297,7 @@ export class LocalSandboxProvider extends SandboxProvider {
+     // An operator-supplied runner does not use the ACL backend. The registry
+     // remains optional and may be mounted after this provider.
+     /* v8 ignore next 3 -- Windows-only registration; the Linux coverage lane cannot take this branch */
+-    if (process.platform === 'win32' && this.runnerCommand === undefined) {
++    if (config.diagnosticSkill !== false && process.platform === 'win32' && this.runnerCommand === undefined) {
+       ctx.inject(['skills'], (skillsCtx) => { registerAclDiagnosisSkill(skillsCtx) })
+     }
+     // The temp grants are revoked with the provider: a clean server

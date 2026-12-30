@@ -1,0 +1,130 @@
+From e431485518bec951a47c6b88e666ffc21559be0f Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:06 +0000
+Subject: [PATCH] kit(settings-release-metadata): show the product version and
+ omit disabled update channels
+
+---
+ apps/desktop/src/ipc.ts                            |  3 ++-
+ apps/desktop/src/preload-app.ts                    |  6 ++++--
+ apps/desktop/tests/preload-app.spec.ts             | 14 +++++++++-----
+ apps/desktop/tsdown.config.ts                      |  4 ++++
+ .../src/client/CurrentVersionRow.tsx               |  3 ++-
+ 5 files changed, 21 insertions(+), 9 deletions(-)
+
+diff --git a/apps/desktop/src/ipc.ts b/apps/desktop/src/ipc.ts
+index 0b62311a..61b53c05 100644
+--- a/apps/desktop/src/ipc.ts
++++ b/apps/desktop/src/ipc.ts
+@@ -98,6 +98,7 @@ export interface DesktopUpdatePresentation {
+ 
+ /** Product documents cannot supply update versions, package URLs, or installation authorization. */
+ export interface DshDesktopProductApi {
++  readonly productVersion?: string
+   readonly fileActions: DesktopFileActions
+   readonly protocolVersion: 1
+   readonly browser: DesktopBrowserBridge
+@@ -115,7 +116,7 @@ export interface DshDesktopProductApi {
+    */
+   readonly textures: SharedTextureClientExport
+   readonly updates: {
+-    readonly channels: DesktopChannelBridge
++    readonly channels?: DesktopChannelBridge
+     status(): Promise<DesktopUpdatePresentation>
+     open(): Promise<void>
+     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
+diff --git a/apps/desktop/src/preload-app.ts b/apps/desktop/src/preload-app.ts
+index 35415601..4c6cf08d 100644
+--- a/apps/desktop/src/preload-app.ts
++++ b/apps/desktop/src/preload-app.ts
+@@ -15,7 +15,9 @@ import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
+ import { createSharedTextureClientExport } from './shared-texture/preload.ts'
+ 
+ function createProductApi(): DshDesktopProductApi {
++  const productVersion = process.env.DSH_DESKTOP_DISTRO_PRODUCT_VERSION
+   return {
++    ...(productVersion ? { productVersion } : {}),
+     protocolVersion: 1,
+     fileActions: {
+       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
+@@ -68,7 +70,7 @@ function createProductApi(): DshDesktopProductApi {
+     },
+     textures: createSharedTextureClientExport(ipcRenderer),
+     updates: {
+-      channels: {
++      ...(process.env.DSH_DESKTOP_DISTRO_UPDATE_FEED === 'off' ? {} : { channels: {
+         get: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelGet) as Promise<DesktopChannelState>,
+         set: channel => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelSet, channel) as Promise<DesktopChannelChangeResult>,
+         unlockNightly: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock) as Promise<DesktopChannelChangeResult>,
+@@ -77,7 +79,7 @@ function createProductApi(): DshDesktopProductApi {
+           ipcRenderer.on(DESKTOP_IPC.updatesChannelChanged, handle)
+           return () => { ipcRenderer.off(DESKTOP_IPC.updatesChannelChanged, handle) }
+         },
+-      },
++      } }),
+       status: () => ipcRenderer.invoke(DESKTOP_IPC.updatesStatus) as Promise<DesktopUpdatePresentation>,
+       open: () => ipcRenderer.invoke(DESKTOP_IPC.updatesOpen) as Promise<void>,
+       subscribe(listener) {
+diff --git a/apps/desktop/tests/preload-app.spec.ts b/apps/desktop/tests/preload-app.spec.ts
+index b1c520fc..313fb53a 100644
+--- a/apps/desktop/tests/preload-app.spec.ts
++++ b/apps/desktop/tests/preload-app.spec.ts
+@@ -318,11 +318,13 @@ it('exposes channel choices and scoped subscriptions without exposing updater ob
+   vi.stubGlobal('location', new URL('dsh-app://app/index.html'))
+   await import('../src/preload-app.ts')
+   const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+-  await api.updates.channels.get()
+-  await api.updates.channels.set('stable')
++  const channels = api.updates.channels
++  if (!channels) throw new Error('Expected update channel controls for the enabled feed')
++  await channels.get()
++  await channels.set('stable')
+   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([[DESKTOP_IPC.updatesChannelGet], [DESKTOP_IPC.updatesChannelSet, 'stable']])
+   const listener = vi.fn()
+-  const dispose = api.updates.channels.subscribe(listener)
++  const dispose = channels.subscribe(listener)
+   const handler = electron.ipcRenderer.on.mock.calls.find(([channel]) => channel === DESKTOP_IPC.updatesChannelChanged)?.[1] as
+     (event: unknown, state: unknown) => void
+   const state = { channel: 'stable', unlocked: false, changing: false }
+@@ -337,8 +339,10 @@ it('exposes nightly confirmation separately from public channel selection', asyn
+   vi.stubGlobal('location', new URL('dsh-app://app/'))
+   await import('../src/preload-app.ts')
+   const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+-  await api.updates.channels.set('develop')
+-  await api.updates.channels.unlockNightly()
++  const channels = api.updates.channels
++  if (!channels) throw new Error('Expected update channel controls for the enabled feed')
++  await channels.set('develop')
++  await channels.unlockNightly()
+   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+     [DESKTOP_IPC.updatesChannelSet, 'develop'], [DESKTOP_IPC.updatesChannelUnlock],
+   ])
+diff --git a/apps/desktop/tsdown.config.ts b/apps/desktop/tsdown.config.ts
+index ddf9c2d6..9e19b8a7 100644
+--- a/apps/desktop/tsdown.config.ts
++++ b/apps/desktop/tsdown.config.ts
+@@ -100,6 +100,10 @@ export default defineConfig([
+   ...(['preload-app', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
+     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
+     entry: { [name]: `lib/types/${name}.js` },
++    define: {
++      'process.env.DSH_DESKTOP_DISTRO_UPDATE_FEED': JSON.stringify(process.env.DSH_DESKTOP_DISTRO_UPDATE_FEED ?? ''),
++      'process.env.DSH_DESKTOP_DISTRO_PRODUCT_VERSION': JSON.stringify(process.env.DSH_DESKTOP_DISTRO_PRODUCT_VERSION ?? ''),
++    },
+     plugins: [packagedImportsPlugin(preloadImports)],
+     outDir: 'lib',
+     format: 'cjs' as const,
+diff --git a/packages/client/ui-settings-general/src/client/CurrentVersionRow.tsx b/packages/client/ui-settings-general/src/client/CurrentVersionRow.tsx
+index c7db2745..80f801c0 100644
+--- a/packages/client/ui-settings-general/src/client/CurrentVersionRow.tsx
++++ b/packages/client/ui-settings-general/src/client/CurrentVersionRow.tsx
+@@ -35,7 +35,8 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
+     if (unlock === undefined) return
+     void unlock()
+   }, [unlock])
+-  const version = process.env.DSH_CLIENT_VERSION
++  const desktop = (globalThis as typeof globalThis & { dshDesktop?: { productVersion?: string } }).dshDesktop
++  const version = desktop?.productVersion ?? process.env.DSH_CLIENT_VERSION
+   if (version === undefined) return null
+   const state = snapshot.state
+   const canUnlock = unlock !== undefined

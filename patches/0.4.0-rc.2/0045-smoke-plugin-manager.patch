@@ -1,0 +1,25 @@
+From c518217bc3878b693f49f73a0a47bbb6ac4a66ab Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:08 +0000
+Subject: [PATCH] kit(smoke-plugin-manager): enable plugin install and reload
+ in the smoke profile
+
+---
+ apps/desktop/scripts/smoke-runtime.ts | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/apps/desktop/scripts/smoke-runtime.ts b/apps/desktop/scripts/smoke-runtime.ts
+index 582cf238..23928b89 100644
+--- a/apps/desktop/scripts/smoke-runtime.ts
++++ b/apps/desktop/scripts/smoke-runtime.ts
+@@ -183,7 +183,9 @@ export function apply(ctx) {
+     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
+     manifest.dsh.profile.bundles.push(pluginName)
+     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
+-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
++    // Only the temporary fixture profile needs to install its synthetic plugin.
++    writeFileSync(join(profile, 'cordis.patch.yml'),
++      '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n- id: plugin-manager\n  disabled: false\n- id: hmr\n  disabled: false\n')
+     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
+       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
+     })])

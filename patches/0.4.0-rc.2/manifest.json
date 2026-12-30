@@ -613,6 +613,243 @@
         "apps/desktop/scripts/desktop-distro-package-copy.d.mts"
       ],
       "remove_when": "Remove together with the temporary package catalog branding."
+    },
+    {
+      "order": 39,
+      "id": "startup-import",
+      "file": "0039-startup-import.patch",
+      "sha": "9f37a9debdf74fe20584fd9351372fc3223a41e7",
+      "files_changed": 2,
+      "insertions": 57,
+      "deletions": 8,
+      "touches": [
+        "apps/desktop/src/first-start-import.ts",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "Remove when upstream exposes a retryable desktop history import hook."
+    },
+    {
+      "order": 40,
+      "id": "typed-permission-confirmation",
+      "file": "0040-typed-permission-confirmation.patch",
+      "sha": "efdc65876a7ceca66496ddb2110b992c6fb1d251",
+      "files_changed": 4,
+      "insertions": 31,
+      "deletions": 12,
+      "touches": [
+        "packages/client/commands/src/types.ts",
+        "packages/client/ui-commands/src/client/popup.ts",
+        "packages/client/ui-commands/src/client/service.ts",
+        "packages/client/ui-permission-presets/src/client/index.ts"
+      ],
+      "remove_when": "Remove when upstream confirms typed permission presets through the same UI as the picker."
+    },
+    {
+      "order": 41,
+      "id": "settings-release-metadata",
+      "file": "0041-settings-release-metadata.patch",
+      "sha": "e431485518bec951a47c6b88e666ffc21559be0f",
+      "files_changed": 5,
+      "insertions": 21,
+      "deletions": 9,
+      "touches": [
+        "apps/desktop/src/ipc.ts",
+        "apps/desktop/src/preload-app.ts",
+        "apps/desktop/tests/preload-app.spec.ts",
+        "apps/desktop/tsdown.config.ts",
+        "packages/client/ui-settings-general/src/client/CurrentVersionRow.tsx"
+      ],
+      "remove_when": "Remove when upstream shares product version and updater capability with desktop settings."
+    },
+    {
+      "order": 42,
+      "id": "boot-page-locale",
+      "file": "0042-boot-page-locale.patch",
+      "sha": "cb1243526c510db2172cd614e1592cc07769293a",
+      "files_changed": 1,
+      "insertions": 3,
+      "deletions": 2,
+      "touches": [
+        "packages/client/web/src/boot-page.ts"
+      ],
+      "remove_when": "Remove when upstream localizes the loading page before bundles are available."
+    },
+    {
+      "order": 43,
+      "id": "bundled-skill-selection",
+      "file": "0043-bundled-skill-selection.patch",
+      "sha": "a9033973958691613d9de62a3b0c35489d680342",
+      "files_changed": 1,
+      "insertions": 5,
+      "deletions": 1,
+      "touches": [
+        "packages/skill/skill-filesystem/src/index.ts"
+      ],
+      "remove_when": "Remove when upstream exposes separate discovery options for bundled skills."
+    },
+    {
+      "order": 44,
+      "id": "acl-diagnostic-skill",
+      "file": "0044-acl-diagnostic-skill.patch",
+      "sha": "ec525060eb896a76b7ee90a3ccd29cd122165f11",
+      "files_changed": 1,
+      "insertions": 3,
+      "deletions": 1,
+      "touches": [
+        "packages/sandbox/sandbox-local/src/index.ts"
+      ],
+      "remove_when": "Remove when upstream supports selecting which diagnostic skills are visible."
+    },
+    {
+      "order": 45,
+      "id": "smoke-plugin-manager",
+      "file": "0045-smoke-plugin-manager.patch",
+      "sha": "c518217bc3878b693f49f73a0a47bbb6ac4a66ab",
+      "files_changed": 1,
+      "insertions": 3,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/smoke-runtime.ts"
+      ],
+      "remove_when": "Remove when upstream smoke explicitly enables the features it exercises."
+    },
+    {
+      "order": 46,
+      "id": "deferred-host-smoke",
+      "file": "0046-deferred-host-smoke.patch",
+      "sha": "7b714f3246cad39504a25316295e6f8c28922d52",
+      "files_changed": 2,
+      "insertions": 23,
+      "deletions": 4,
+      "touches": [
+        "apps/desktop/scripts/package-target.ts",
+        "apps/desktop/scripts/smoke-packaged-runtime.ts"
+      ],
+      "remove_when": "Remove when upstream can schedule host checks after final installer creation."
+    },
+    {
+      "order": 47,
+      "id": "windows-powershell-workdir",
+      "file": "0047-windows-powershell-workdir.patch",
+      "sha": "d67e35ee4607732f90c539ce7485efe353f4a1a2",
+      "files_changed": 1,
+      "insertions": 11,
+      "deletions": 3,
+      "touches": [
+        "packages/shell/pwsh-local/src/index.ts"
+      ],
+      "remove_when": "Remove when upstream initializes the restricted Windows PowerShell fallback correctly."
+    },
+    {
+      "order": 48,
+      "id": "windows-powershell-encoding",
+      "file": "0048-windows-powershell-encoding.patch",
+      "sha": "e515b98d4f107fe529af5b0ee7c00752fd054025",
+      "files_changed": 6,
+      "insertions": 68,
+      "deletions": 6,
+      "touches": [
+        "packages/shell/pwsh-local/src/index.ts",
+        "packages/shell/pwsh-local/tests/executor.spec.ts",
+        "packages/subprocess/subprocess-local/src/output.ts",
+        "packages/subprocess/subprocess-local/src/spawn.ts",
+        "packages/subprocess/subprocess-local/tests/spawn.spec.ts",
+        "packages/subprocess/subprocess/src/types.ts"
+      ],
+      "remove_when": "Remove when the Windows PowerShell fallback uses UTF-8 or provides its stream encoding."
+    },
+    {
+      "order": 49,
+      "id": "runtime",
+      "file": "0049-runtime.patch",
+      "sha": "39e2fde22a8bfaccdbf2a52c35956ebce5f2d678",
+      "files_changed": 2,
+      "insertions": 0,
+      "deletions": 4,
+      "touches": [
+        "apps/cli/package.json",
+        "pnpm-lock.yaml"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 50,
+      "id": "licenses",
+      "file": "0050-licenses.patch",
+      "sha": "67a8b2a459d196343f69bba2c281ef9559097d24",
+      "files_changed": 3,
+      "insertions": 39,
+      "deletions": 4,
+      "touches": [
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/src/locale.ts",
+        "apps/desktop/src/main.ts"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 51,
+      "id": "updater-cache",
+      "file": "0051-updater-cache.patch",
+      "sha": "2d3518543924e37785ea295e1dbdf50d88f4398b",
+      "files_changed": 3,
+      "insertions": 39,
+      "deletions": 2,
+      "touches": [
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/installer.nsh",
+        "apps/desktop/scripts/windows-directory-installer.mjs"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 52,
+      "id": "quiet-uninstall",
+      "file": "0052-quiet-uninstall.patch",
+      "sha": "b96be601bc8f62d4a02b915830b8b73a6f5cbfe2",
+      "files_changed": 4,
+      "insertions": 40,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/installer/QuietUninstall.ps1",
+        "apps/desktop/installer/uninstall.nsh",
+        "apps/desktop/scripts/installer-directories.nsh",
+        "apps/desktop/scripts/windows-directory-installer.mjs"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 53,
+      "id": "packaged-text",
+      "file": "0053-packaged-text.patch",
+      "sha": "d18113b607f3ef7cdb55268e507e4cf46f4dcfe4",
+      "files_changed": 2,
+      "insertions": 80,
+      "deletions": 0,
+      "touches": [
+        "apps/desktop/scripts/electron-builder-config.mjs",
+        "apps/desktop/scripts/verify-packaged-text.mjs"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 54,
+      "id": "acl-owner-label",
+      "file": "0054-acl-owner-label.patch",
+      "sha": "c53e4e03fb8e8973b17681860a26f0fefd23b2bf",
+      "files_changed": 6,
+      "insertions": 121,
+      "deletions": 6,
+      "touches": [
+        "packages/sandbox/sandbox-windows-acl/README.i18n.yaml",
+        "packages/sandbox/sandbox-windows-acl/README.md",
+        "packages/sandbox/sandbox-windows-acl/README.zh.md",
+        "packages/sandbox/sandbox-windows-acl/src/acl.ts",
+        "packages/sandbox/sandbox-windows-acl/src/win32-abi.ts",
+        "packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
     }
-  ]
+  ],
+  "source_tree": "fa874a191b33e4c48c442b380ec8cf590bc49998"
 }

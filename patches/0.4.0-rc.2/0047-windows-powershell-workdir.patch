@@ -1,0 +1,56 @@
+From d67e35ee4607732f90c539ce7485efe353f4a1a2 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:09 +0000
+Subject: [PATCH] kit(windows-powershell-workdir): explicitly enter the work
+ directory in restricted PowerShell
+
+---
+ packages/shell/pwsh-local/src/index.ts | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/packages/shell/pwsh-local/src/index.ts b/packages/shell/pwsh-local/src/index.ts
+index cd51c06b..8734b5cb 100644
+--- a/packages/shell/pwsh-local/src/index.ts
++++ b/packages/shell/pwsh-local/src/index.ts
+@@ -15,6 +15,7 @@ import type { CollectedOutput, ShellExecRequest, ShellExecSpec, ShellExecution,
+ import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+ import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+ /* jscpd:ignore-end */
++import { resolve as resolvePath } from 'node:path'
+ import { resolvePwshPath } from './resolve.ts'
+ 
+ /* jscpd:ignore-start -- deliberate call-for-call mirror of dsh-bash-local (Agent Note: pwsh-tool-and-executor). */
+@@ -30,7 +31,8 @@ export const ENV_OVERRIDES = {
+ } as const
+ 
+ /**
+- * UTF-8 output pinning prepended to every command. The subprocess collector
++ * UTF-8 output pinning in FullLanguage. A restricted Windows PowerShell
++ * process cannot construct this .NET type in ConstrainedLanguage. The subprocess collector
+  * decodes output bytes as UTF-8, but Windows PowerShell 5.1 (the last-resort
+  * executable fallback) writes the console/OEM code page by default, which
+  * garbles non-ASCII output; pwsh 7 defaults to UTF-8 and is unaffected. The
+@@ -38,7 +40,7 @@ export const ENV_OVERRIDES = {
+  * numbers stay accurate.
+  */
+ export const ENCODING_PREAMBLE =
+-  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
++  "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false) }; "
+ 
+ /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
+ const DEFAULT_GRACE_MS = 3_000
+@@ -188,7 +190,13 @@ export class PwshLocalExecutor extends ShellExecutor {
+    * `@deepseek-ai/dsh-pwsh-sandbox`).
+    */
+   protected argv(spec: ShellExecSpec): string[] {
+-    return [this.program.executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${ENCODING_PREAMBLE}${spec.command}`]
++    // Windows PowerShell can start in its executable directory under a
++    // restricted token even when CreateProcess supplied a working directory.
++    const location = process.platform === 'win32'
++      ? `Set-Location -LiteralPath '${resolvePath(spec.workdir).replaceAll("'", "''")}' -ErrorAction Stop; `
++      : ''
++    return [this.program.executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
++      `${ENCODING_PREAMBLE}${location}${spec.command}`]
+   }
+ 
+   /** Map one resolved spec plus its argv onto a fully-specified subprocess spawn. */

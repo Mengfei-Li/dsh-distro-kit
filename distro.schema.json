@@ -241,6 +241,16 @@
         }
       ]
     },
+    "hidePreviewBadge": {
+      "type": "boolean",
+      "description": "hide the upstream preview badge in the desktop client"
+    },
+    "workspaceDirectoryName": {
+      "type": "string",
+      "description": "a lowercase folder name created under Documents for the default workspace",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "maxLength": 64
+    },
     "unsignedLabel": {
       "anyOf": [
         {

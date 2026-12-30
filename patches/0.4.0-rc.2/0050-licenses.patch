@@ -1,0 +1,180 @@
+From 67a8b2a459d196343f69bba2c281ef9559097d24 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 00:13:53 +0000
+Subject: [PATCH] kit(licenses): ship and verify notices accessible from About
+
+---
+ .../scripts/electron-builder-config.mjs       | 19 +++++++++++++++++++
+ apps/desktop/src/locale.ts                    |  8 ++++++++
+ apps/desktop/src/main.ts                      | 16 ++++++++++++----
+ 3 files changed, 39 insertions(+), 4 deletions(-)
+
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index cfc92dec..37af8ea9 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -138,6 +138,16 @@ export function createElectronBuilderConfig(
+   const productVersion = desktopDistroProductVersion(env, baseVersion)
+   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+   const packaged = resolveDesktopBuildCommit(env)
++  const kitRoot = env.DSH_DISTRO_KIT_ROOT
++  const notices = kitRoot === undefined ? [] : [
++    [new URL('../../../LICENSE', import.meta.url), 'DeepSeek-Harness-MIT.txt'],
++    [new URL('../../../THIRD_PARTY_NOTICES.md', import.meta.url), 'THIRD_PARTY_NOTICES.md'],
++    [join(kitRoot, 'NOTICE'), 'NOTICE'],
++    [join(kitRoot, 'LICENSE'), 'Distro-Kit-MIT.txt'],
++    [join(kitRoot, 'LICENSES/Apache-2.0.txt'), 'Apache-2.0.txt'],
++  ].map(([source, name]) => ({
++    from: typeof source === 'string' ? source : fileURLToPath(source), to: 'LICENSES/' + name,
++  }))
+   const importModule = env.DSH_DESKTOP_DISTRO_IMPORT_MODULE
+   const importSettings = importModule === undefined ? undefined : JSON.parse(env.DSH_DESKTOP_DISTRO_IMPORT_SETTINGS)
+   return {
+@@ -146,6 +156,7 @@ export function createElectronBuilderConfig(
+     extraMetadata: {
+       dshDesktopAppId: appId,
+       ...distroMetadata,
++      ...(notices.length ? { dshDesktopLicenseNotices: true } : {}),
+       ...(importSettings === undefined ? {} : { dshDesktopFirstStartImport: importSettings }),
+       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
+       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
+@@ -202,7 +213,9 @@ export function createElectronBuilderConfig(
+       { from: join(buildPaths.dsh, 'node_modules'), to: 'dsh/node_modules', filter: ['**/*'] },
+     ],
+     asarUnpack: unpack,
++    ...(packagesWindows && notices.length ? { extraFiles: notices } : {}),
+     extraResources: [
++      ...(packagesWindows ? [] : notices),
+       ...(importModule === undefined ? [] : [{ from: importModule, to: 'desktop-import.mjs' }]),
+       { from: buildPaths.runtime, to: 'runtime' },
+       { from: resourceAsset('icon-windows.png'), to: 'icon.png' },
+@@ -252,6 +265,12 @@ export function createElectronBuilderConfig(
+     afterPack: async context => {
+       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')
+       const resourcesDir = context.packager.getResourcesDir(context.appOutDir)
++      for (const { from, to } of notices) {
++        const original = await readFile(from)
++        if (!original.length || !original.equals(await readFile(join(packagesWindows ? context.appOutDir : resourcesDir, to)))) {
++          throw new Error(`Desktop license notice missing or changed: ${to}`)
++        }
++      }
+       if (resolvedPlatform === 'darwin' && update !== undefined) {
+         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+           context.packager.appInfo.updaterCacheDirName)
+diff --git a/apps/desktop/src/locale.ts b/apps/desktop/src/locale.ts
+index 94e317f4..f4bc6c90 100644
+--- a/apps/desktop/src/locale.ts
++++ b/apps/desktop/src/locale.ts
+@@ -45,6 +45,7 @@ export const en = {
+   settingsMenu: 'Settings…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
++  aboutLicenses: 'Licenses and notices',
+   aboutBaseVersion: 'DSH base {version}',
+   firstStartImportFailed: 'Previous data could not be imported. The app will start with a new data directory.',
+   hideApplication: 'Hide DeepSeek Harness',
+@@ -273,6 +274,7 @@ export const zh = {
+   settingsMenu: '设置…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: '版本 V{version}',
++  aboutLicenses: '许可与声明',
+   aboutBaseVersion: '底座 DSH {version}',
+   firstStartImportFailed: '旧资料未能导入，应用会使用新的资料目录启动。',
+   hideApplication: '隐藏 DeepSeek Harness',
+@@ -499,6 +501,7 @@ export const ja = {
+   settingsMenu: '設定…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'バージョン V{version}',
++  aboutLicenses: 'ライセンスと通知',
+   aboutBaseVersion: 'ベース DSH {version}',
+   firstStartImportFailed: '以前のデータを取り込めなかったため、新しいデータフォルダーで起動します。',
+   hideApplication: 'DeepSeek Harness を隠す',
+@@ -725,6 +728,7 @@ export const es = {
+   settingsMenu: 'Configuración…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versión V{version}',
++  aboutLicenses: 'Licencias y avisos',
+   aboutBaseVersion: 'Base DSH {version}',
+   firstStartImportFailed: 'No se pudieron importar los datos anteriores. La aplicación se iniciará con una nueva carpeta de datos.',
+   hideApplication: 'Ocultar DeepSeek Harness',
+@@ -951,6 +955,7 @@ export const fr = {
+   settingsMenu: 'Paramètres…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'VersionV{version}',
++  aboutLicenses: 'Licences et mentions',
+   aboutBaseVersion: 'Base DSH {version}',
+   firstStartImportFailed: 'Impossible d’importer les anciennes données. L’application démarrera avec un nouveau dossier de données.',
+   hideApplication: 'Masquer DeepSeek Harness',
+@@ -1177,6 +1182,7 @@ export const de = {
+   settingsMenu: 'Einstellungen…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Version V{version}',
++  aboutLicenses: 'Lizenzen und Hinweise',
+   aboutBaseVersion: 'DSH-Basis {version}',
+   firstStartImportFailed: 'Die bisherigen Daten konnten nicht importiert werden. Die App startet mit einem neuen Datenordner.',
+   hideApplication: 'DeepSeek Harness ausblenden',
+@@ -1403,6 +1409,7 @@ export const ru = {
+   settingsMenu: 'Настройки…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Версия V{version}',
++  aboutLicenses: 'Лицензии и уведомления',
+   aboutBaseVersion: 'База DSH {version}',
+   firstStartImportFailed: 'Не удалось импортировать прежние данные. Приложение запустится с новой папкой данных.',
+   hideApplication: 'Скрыть DeepSeek Harness',
+@@ -1629,6 +1636,7 @@ export const pt = {
+   settingsMenu: 'Configurações…',
+   aboutProduct: 'DeepSeek Harness',
+   aboutVersion: 'Versão V{version}',
++  aboutLicenses: 'Licenças e avisos',
+   aboutBaseVersion: 'Base DSH {version}',
+   firstStartImportFailed: 'Não foi possível importar os dados anteriores. O aplicativo usará uma nova pasta de dados.',
+   hideApplication: 'Ocultar DeepSeek Harness',
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index 545ff20e..dc1783ca 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -10,7 +10,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+ import { access, readFile, writeFile } from 'node:fs/promises'
+ import { mkdirSync, readFileSync } from 'node:fs'
+ import { homedir } from 'node:os'
+-import { isAbsolute, join, resolve } from 'node:path'
++import { dirname, isAbsolute, join, resolve } from 'node:path'
+ import { adoptMovedAppImage, installLinuxAppImageEntry } from './linux-appimage-entry.ts'
+ import { fileURLToPath } from 'node:url'
+ import {
+@@ -85,6 +85,7 @@ const distro: {
+   dshDesktopCliName?: string
+   dshDesktopDisplayName?: string
+   dshDesktopBaseVersion?: string
++  dshDesktopLicenseNotices?: boolean
+   dshDesktopFirstStartImport?: DesktopImportConfig
+   dshDesktopProtocolScheme?: string
+   dshDesktopCopyrightLine?: string
+@@ -576,9 +577,16 @@ async function main(): Promise<void> {
+     ? '' : formatDesktopMessage(messages.aboutBaseVersion, { version: distro.dshDesktopBaseVersion })
+   const showAbout = async (): Promise<void> => {
+     const version = formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() })
+-    await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
++    const hasNotices = app.isPackaged && distro.dshDesktopLicenseNotices === true
++    const { response } = await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
+       detail: [version, aboutBaseVersion(locale.messages), distro.dshDesktopCopyrightLine].filter(Boolean).join('\n'),
+-      buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
++      buttons: hasNotices ? [locale.messages.updateAcknowledge, locale.messages.aboutLicenses]
++        : [locale.messages.updateAcknowledge], cancelId: 0 })
++    if (hasNotices && response === 1) {
++      const root = process.platform === 'win32' ? dirname(process.execPath) : process.resourcesPath
++      const error = await shell.openPath(join(root, 'LICENSES'))
++      if (error) console.error(error)
++    }
+   }
+   const commandManager = new DesktopCommandManager({
+     resources: process.resourcesPath,
+@@ -1395,7 +1403,7 @@ async function main(): Promise<void> {
+     }
+   }
+   const applicationItems = (): MenuItemConstructorOptions[] => [
+-    process.platform === 'win32' || process.platform === 'linux'
++    process.platform !== 'darwin' || distro.dshDesktopLicenseNotices === true
+       ? { label: currentDesktopLocale().messages.aboutMenu,
+         click: () => { void showAbout().catch((error: unknown) => { console.error(error) }) } }
+       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },

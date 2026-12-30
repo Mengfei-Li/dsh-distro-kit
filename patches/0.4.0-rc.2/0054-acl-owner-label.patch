@@ -1,0 +1,245 @@
+From c53e4e03fb8e8973b17681860a26f0fefd23b2bf Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 01:07:09 +0000
+Subject: [PATCH] kit(acl-owner-label): label caller-owned Modify-only folders
+
+Folders on data volumes grant Authenticated Users only Modify, so the
+mandatory label apply failed with access denied and every confined command
+was refused. The owner now adds the missing WRITE_OWNER right first.
+---
+ .../sandbox-windows-acl/README.i18n.yaml      |  4 +-
+ .../sandbox/sandbox-windows-acl/README.md     |  2 +-
+ .../sandbox/sandbox-windows-acl/README.zh.md  |  2 +-
+ .../sandbox/sandbox-windows-acl/src/acl.ts    | 60 ++++++++++++++++++-
+ .../sandbox-windows-acl/src/win32-abi.ts      |  6 ++
+ .../tests/acl-failure-paths.spec.ts           | 53 ++++++++++++++++
+ 6 files changed, 121 insertions(+), 6 deletions(-)
+
+diff --git a/packages/sandbox/sandbox-windows-acl/README.i18n.yaml b/packages/sandbox/sandbox-windows-acl/README.i18n.yaml
+index 94a3e376..92ec9981 100644
+--- a/packages/sandbox/sandbox-windows-acl/README.i18n.yaml
++++ b/packages/sandbox/sandbox-windows-acl/README.i18n.yaml
+@@ -42,8 +42,8 @@
+   en: 0847de0e53e50061
+   zh: 90fa3dcaf080c3be
+ /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/verified-boundaries:
+-  en: ad02570eae90037f
+-  zh: fd78c2318de18dda
++  en: 0627dc8c450cae7d
++  zh: a66d713ddf29e626
+ /deepseek-ai-dsh-sandbox-windows-acl/understand-the-implementation/header-verification-and-source-map:
+   en: c19df6b7a756b779
+   zh: b8267b26bd191d97
+diff --git a/packages/sandbox/sandbox-windows-acl/README.md b/packages/sandbox/sandbox-windows-acl/README.md
+index 732ca20a..93e9a708 100644
+--- a/packages/sandbox/sandbox-windows-acl/README.md
++++ b/packages/sandbox/sandbox-windows-acl/README.md
+@@ -127,7 +127,7 @@ When launched with the subprocess control marker, the runner forwards fd 7 throu
+ - **Console isolation is unavailable** — children created with `CREATE_NO_WINDOW` / `CREATE_NEW_CONSOLE` die during DLL initialization with `STATUS_DLL_INIT_FAILED` (`0xC0000142`); children share the host console, and pipe-based stdio redirection is unaffected.
+ - **Security descriptor edits are standing directory mutations** — workspace ACEs, denies, and labels stand by design (the reuse cache, never revoked); temp edits are revoked by `dispose()`, except that a revoke keeps the shared label while another capability grant remains on the directory, and the deny it leaves behind disappears with the temp directory itself; manual `icacls` cleanup cannot revoke them on this platform (`ERROR_NONE_MAPPED`, 1332), so revoke through this module.
+ - **A standing Low label outlives DSH and widens the tree for other Low-integrity processes** — the workspace's inheritable label survives the session (and same-volume moves), so any other process running at Low integrity as the same user — another product's Low-IL sandbox, a Protected Mode reader — can write and delete inside the workspace, where a Medium label would have denied it. The label is the price of the write boundary: without it the confined child cannot write at all, and revoking it per session would re-propagate the whole tree on every provision.
+-- **Granted directories must be caller-owned and grant `WRITE_OWNER`** — the owner's implicit rights cover only `READ_CONTROL` and `WRITE_DAC`; the label lives in the SACL, so the combined apply additionally needs `WRITE_OWNER` (a Full-control directory, the normal workspace case, has it). A directory whose DACL grants only Modify now fails the grant loudly instead of silently skipping the confinement.
++- **Granted directories must be caller-owned and grant `WRITE_OWNER`** — the owner's implicit rights cover only `READ_CONTROL` and `WRITE_DAC`; the label lives in the SACL, so the combined apply additionally needs `WRITE_OWNER` (a Full-control directory, the normal workspace case, has it). A caller-owned directory whose DACL grants only Modify (the default on data volumes) gains one inheritable `WRITE_OWNER` allow ACE for its owner before the label is applied; a directory owned by another account still fails loudly instead of silently skipping the confinement.
+ - **The ambient temp root is never granted implicitly** — direct callers must supply an existing private `tempDir` plus its distinct `tempWriteSid`, or disable temp writes with `tempDir: null`; the actual temp directory must be disjoint from every writable root.
+ - **The confined child's temp capability is private per live session/workspace pair** — the runner rewrites TMP/TEMP to that private directory before the spawn; two tokens sharing the same workspace SID cannot write one another's temp directories.
+ - **`whoami` and token-inspection cmdlets may fail under the restricted token** — `GetTokenInformation` on the duplicate is partially unavailable to the child, so whether a reporting cmdlet works is host-dependent; it is diagnostic noise rather than an operational failure.
+diff --git a/packages/sandbox/sandbox-windows-acl/README.zh.md b/packages/sandbox/sandbox-windows-acl/README.zh.md
+index ad9de706..52dcb65f 100644
+--- a/packages/sandbox/sandbox-windows-acl/README.zh.md
++++ b/packages/sandbox/sandbox-windows-acl/README.zh.md
+@@ -129,7 +129,7 @@ seam 先把确定性工作区 SID 的 ACE 常驻物化（每个工作区每服
+ - **控制台隔离不可用。** 以 `CREATE_NO_WINDOW` / `CREATE_NEW_CONSOLE` 创建的子进程在 DLL 初始化期间以 `STATUS_DLL_INIT_FAILED`（`0xC0000142`）死亡；子进程共享宿主控制台，基于管道的 stdio 重定向不受影响。
+ - **安全描述符改动是对真实目录的驻留改动。** 工作区 ACE、拒绝项与标签按设计常驻（复用缓存，绝不撤销）；临时改动由 `dispose()` 撤销——但若该目录上仍留有其他能力授权，撤销会保留共享的 Low 标签——撤销后残留的那条拒绝项会随临时目录本身一并消失；手工 `icacls` 清理无法在本平台回收它们（`ERROR_NONE_MAPPED` 1332），请通过本模块回收。
+ - **常驻 Low 标签的生命期长于 DSH，并会向其他 Low 完整性的进程放宽该目录树。** 工作区的可继承标签在会话结束后（以及同卷移动后）依然存在，因此任何以同一用户身份运行在 Low 完整性的其他进程——别家产品的 Low-IL 沙箱、受保护模式阅读器——都能写入与删除工作区内的内容，而在 Medium 标签下这会被拒绝。这个标签是写边界的代价：没有它受限子进程根本无法写入，而按会话回收会导致每次供给都要重新传播整棵树。
+-- **被授权目录必须由调用者拥有并授予 `WRITE_OWNER`。** 所有者隐式获得的只有 `READ_CONTROL` 与 `WRITE_DAC`；标签位于 SACL，因此合并应用还需要 `WRITE_OWNER`（完全控制目录——即正常工作区情形——本就具备）。DACL 只授予 Modify 的目录现在会大声失败，而不是静默跳过隔离。
++- **被授权目录必须由调用者拥有并授予 `WRITE_OWNER`。** 所有者隐式获得的只有 `READ_CONTROL` 与 `WRITE_DAC`；标签位于 SACL，因此合并应用还需要 `WRITE_OWNER`（完全控制目录——即正常工作区情形——本就具备）。由调用者拥有、DACL 只授予 Modify 的目录（数据盘上的默认情形）会先为所有者补上一条可继承的 `WRITE_OWNER` 允许条目，再应用标签；由其他账号拥有的目录仍会大声失败，而不是静默跳过隔离。
+ - **环境临时根目录绝不会被隐式授权。** 直接调用方必须提供已存在的私有 `tempDir` 及其不同的 `tempWriteSid`，或用 `tempDir: null` 禁用临时写入；实际临时目录不得与任何可写根目录重叠。
+ - **受限子进程的临时能力按每个活跃的会话/工作区对私有。** runner 在 spawn 之前把 TMP/TEMP 改写为该私有目录；共享同一工作区 SID 的两个令牌无法写入彼此的临时目录。
+ - **受限令牌下 `whoami` 与令牌检查 cmdlet 可能失败。** 子进程对复制令牌的 `GetTokenInformation` 部分不可用，因此这类报告型 cmdlet 是否可用取决于宿主环境；这是诊断噪音而非运行故障。
+diff --git a/packages/sandbox/sandbox-windows-acl/src/acl.ts b/packages/sandbox/sandbox-windows-acl/src/acl.ts
+index 351e5805..7ef6d384 100644
+--- a/packages/sandbox/sandbox-windows-acl/src/acl.ts
++++ b/packages/sandbox/sandbox-windows-acl/src/acl.ts
+@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto'
+ import { mkdirSync } from 'node:fs'
+ import { dirname, join } from 'node:path'
+ 
++import { Win32Error } from '@deepseek-ai/dsh-win32-process'
++
+ import { allocOverlapped, allocPtrSlot, decodePtr, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
+ import type { NativePtr, Win32Bindings } from './ffi.ts'
+ import * as abi from './win32-abi.ts'
+@@ -327,6 +329,47 @@ function hasForeignGrant(oldAcl: NativePtr, sidPtr: NativePtr): boolean {
+   return false
+ }
+ 
++/**
++ * Give the directory's owner the WRITE_OWNER right the mandatory label needs.
++ * Folders on a data volume usually inherit only Modify for Authenticated
++ * Users; their owner still holds the implicit WRITE_DAC, so the DACL can gain
++ * the one missing right without elevation. The allow ACE names the owner only
++ * and inherits, so existing children accept the propagated label too. It never
++ * names a restricting SID, so the confined child gains nothing.
++ * @param api - the binding table.
++ * @param path - the directory whose owner gains the right.
++ * @returns whether the DACL was updated; false when the caller may not edit it.
++ */
++function grantOwnerLabelRight(api: Win32Bindings, path: string): boolean {
++  const ownerSlot = allocPtrSlot()
++  const groupSlot = allocPtrSlot()
++  const daclSlot = allocPtrSlot()
++  const saclSlot = allocPtrSlot()
++  const descriptorSlot = allocPtrSlot()
++  const readResult = api.getNamedSecurityInfoW(
++    path, abi.SE_FILE_OBJECT, abi.OWNER_SECURITY_INFORMATION | abi.DACL_SECURITY_INFORMATION,
++    ownerSlot, groupSlot, daclSlot, saclSlot, descriptorSlot,
++  )
++  if (readResult !== abi.ERROR_SUCCESS) return false
++  const owner = decodePtr(ownerSlot)
++  const oldAcl = decodePtr(daclSlot)
++  const descriptor = decodePtr(descriptorSlot)
++  if (owner === null || oldAcl === null) {
++    if (descriptor !== null) api.localFree(descriptor)
++    return false
++  }
++  try {
++    mergeAndApply(
++      api, path, buildExplicitAccess(owner, abi.GRANT_ACCESS, abi.WRITE_OWNER),
++      oldAcl, { kind: 'keep' }, descriptor, 'grantOwnerLabelRight',
++    )
++    return true
++  } catch (error) {
++    if (error instanceof Win32Error && error.win32Code === abi.ERROR_ACCESS_DENIED) return false
++    throw error
++  }
++}
++
+ /**
+  * Grant `GRANT_MASK` (Write+Delete, displays as "Modify") to the capability SID
+  * on `path`, deny the world SID the ambient `FILE_DELETE_CHILD` right, and
+@@ -344,7 +387,10 @@ function hasForeignGrant(oldAcl: NativePtr, sidPtr: NativePtr): boolean {
+  * survive (same shape as {@link revokeWrite}). Runs under the per-path lock.
+  * The directory must be owned by the caller AND grant WRITE_OWNER (the label
+  * lives in the SACL; owner-implicit rights cover only READ_CONTROL and
+- * WRITE_DAC) — a Full-control workspace satisfies both.
++ * WRITE_DAC) — a Full-control workspace satisfies both. When the combined
++ * apply is denied, the owner's DACL right adds the missing WRITE_OWNER once
++ * (see {@link grantOwnerLabelRight}) and the apply runs again; a directory the
++ * caller does not own keeps failing with the original error.
+  * @param api - the binding table.
+  * @param path - the directory whose DACL and label gain the grant (the workspace or temp root).
+  * @param sidPtr - the capability SID the ACE names.
+@@ -358,7 +404,7 @@ export function grantWrite(
+   lowLabelSidPtr: NativePtr,
+   worldSidPtr: NativePtr,
+ ): void {
+-  withPathLock(api, path, () => {
++  const apply = (): void => {
+     const { oldAcl, labelAcl, descriptor } = readCurrentSecurity(api, path)
+     if (oldAcl !== null && labelAcl !== null
+       && hasExactGrant(oldAcl, sidPtr) && hasExactDeny(oldAcl, worldSidPtr)
+@@ -387,6 +433,16 @@ export function grantWrite(
+       ]),
+       oldAcl, { kind: 'apply', acl: label }, descriptor, 'grantWrite',
+     )
++  }
++  withPathLock(api, path, () => {
++    try {
++      apply()
++    } catch (error) {
++      const denied = error instanceof Win32Error && error.api === 'SetNamedSecurityInfoW'
++        && error.win32Code === abi.ERROR_ACCESS_DENIED
++      if (!denied || !grantOwnerLabelRight(api, path)) throw error
++      apply()
++    }
+   })
+ }
+ 
+diff --git a/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts b/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
+index 2968ff5b..147f3984 100644
+--- a/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
++++ b/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
+@@ -40,6 +40,10 @@ export const WinWorldSid = 1
+ export const TokenGroups = 2
+ /** TOKEN_INFORMATION_CLASS value for the token default DACL. */
+ export const TokenDefaultDacl = 6
++/** Right to change an object's owner or its mandatory label. Never part of {@link GRANT_MASK}. */
++export const WRITE_OWNER = 0x00080000
++/** SECURITY_INFORMATION flag selecting the owner. */
++export const OWNER_SECURITY_INFORMATION = 0x00000001
+ /** SECURITY_INFORMATION flag selecting the DACL. */
+ export const DACL_SECURITY_INFORMATION = 0x00000004
+ /** SECURITY_INFORMATION flag selecting the mandatory integrity label. */
+@@ -91,6 +95,8 @@ export const CONTAINER_INHERIT_ACE = 0x2
+ export const MAX_PATH = 260
+ /** Successful Win32 status code. */
+ export const ERROR_SUCCESS = 0
++/** Win32 error reported when the caller lacks an access right the call needs. */
++export const ERROR_ACCESS_DENIED = 5
+ /** Win32 error reported when an immediate byte-range lock cannot be obtained. */
+ export const ERROR_LOCK_VIOLATION = 33
+ /** Generic read access bit. */
+diff --git a/packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts b/packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts
+index 741e7e28..e0f93a86 100644
+--- a/packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts
++++ b/packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts
+@@ -361,6 +361,59 @@ describe('mergeAndApply failure paths', () => {
+     expect(localFree).toHaveBeenCalledWith(11n) // label ACL
+   })
+ 
++  it('adds the owner WRITE_OWNER right once and retries when the combined apply is denied', () => {
++    const owner = craftSid(1, 0, [0, 0, 0, 0, 0, 7])
++    const dacl = allocBytes(8)
++    koffi.encode(dacl, 'uint8', 2)
++    koffi.encode(dacl, 2, 'uint16', 8)
++    const setNamedSecurityInfoW = vi.fn().mockReturnValueOnce(5).mockReturnValue(0)
++    const api = aclApi({
++      getNamedSecurityInfoW: vi.fn((
++        _path: unknown, _type: unknown, info: number, ownerSlot: NativePtr, _group: unknown,
++        daclSlot: NativePtr, saclSlot: NativePtr, descriptor: NativePtr,
++      ) => {
++        if ((info & abi.OWNER_SECURITY_INFORMATION) !== 0) koffi.encode(ownerSlot, PVOID, owner)
++        koffi.encode(daclSlot, PVOID, dacl)
++        koffi.encode(saclSlot, PVOID, 0n)
++        koffi.encode(descriptor, PVOID, 0n)
++        return 0
++      }),
++      setNamedSecurityInfoW,
++    })
++    grantWrite(api, 'granted', craftSid(1, 0), craftLowLabelSid(), craftWorldSid())
++    expect(setNamedSecurityInfoW.mock.calls.map(call => call[2] as number)).toEqual([
++      abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
++      abi.DACL_SECURITY_INFORMATION,
++      abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
++    ])
++    const ownerEntry = vi.mocked(api.setEntriesInAclW).mock.calls[1]?.[1] as Buffer
++    expect(ownerEntry.readUInt32LE(0)).toBe(abi.WRITE_OWNER)
++    expect(ownerEntry.readUInt32LE(4)).toBe(abi.GRANT_ACCESS)
++  })
++
++  it('keeps the original error when the caller may not edit the DACL either', () => {
++    const owner = craftSid(1, 0, [0, 0, 0, 0, 0, 7])
++    const setNamedSecurityInfoW = vi.fn(() => 5)
++    const api = aclApi({
++      getNamedSecurityInfoW: vi.fn((
++        _path: unknown, _type: unknown, info: number, ownerSlot: NativePtr, _group: unknown,
++        daclSlot: NativePtr, saclSlot: NativePtr, descriptor: NativePtr,
++      ) => {
++        if ((info & abi.OWNER_SECURITY_INFORMATION) !== 0) koffi.encode(ownerSlot, PVOID, owner)
++        const dacl = allocBytes(8)
++        koffi.encode(dacl, 2, 'uint16', 8)
++        koffi.encode(daclSlot, PVOID, dacl)
++        koffi.encode(saclSlot, PVOID, 0n)
++        koffi.encode(descriptor, PVOID, 0n)
++        return 0
++      }),
++      setNamedSecurityInfoW,
++    })
++    expect(() => { grantWrite(api, 'granted', craftSid(1, 0), craftLowLabelSid(), craftWorldSid()) })
++      .toThrow(/grantWrite/u)
++    expect(setNamedSecurityInfoW).toHaveBeenCalledTimes(2)
++  })
++
+   it('reports a failed descriptor LocalFree after a successful apply', () => {
+     const api = aclApi({
+       getNamedSecurityInfoW: readStub(null, null, 6n),

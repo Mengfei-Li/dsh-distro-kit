@@ -1,0 +1,104 @@
+From 7b714f3246cad39504a25316295e6f8c28922d52 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:09 +0000
+Subject: [PATCH] kit(deferred-host-smoke): allow archive-only verification
+ before installed smoke
+
+---
+ apps/desktop/scripts/package-target.ts         | 12 ++++++++++--
+ apps/desktop/scripts/smoke-packaged-runtime.ts | 15 +++++++++++++--
+ 2 files changed, 23 insertions(+), 4 deletions(-)
+
+diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
+index fc5ed3a3..56c7b5af 100644
+--- a/apps/desktop/scripts/package-target.ts
++++ b/apps/desktop/scripts/package-target.ts
+@@ -210,6 +210,7 @@ interface DesktopPackageInvocation {
+   readonly target: DesktopPackageTarget
+   readonly directory: boolean
+   readonly prepareOnly: boolean
++  readonly deferHostSmoke?: boolean
+   readonly unsigned: boolean
+   readonly skipNotarization: boolean
+   readonly check: boolean
+@@ -243,6 +244,7 @@ export function parseDesktopPackageInvocation(
+     options: {
+       dir: { type: 'boolean', default: false },
+       'prepare-only': { type: 'boolean', default: false },
++      'defer-host-smoke': { type: 'boolean', default: false },
+       unsigned: { type: 'boolean', default: false },
+       'skip-notarization': { type: 'boolean', default: false },
+       check: { type: 'boolean', default: false },
+@@ -251,6 +253,9 @@ export function parseDesktopPackageInvocation(
+   })
+   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
+   const name = positionals[0] ?? hostTargetName(hostPlatform, hostArch)
++  if (values['defer-host-smoke'] && !(values.unsigned && values.dir && name.startsWith('win-'))) {
++    throw new Error('desktop package: --defer-host-smoke requires an unsigned Windows application directory')
++  }
+   if (values.unsigned && values['prepare-only']) throw new Error('desktop package: --unsigned cannot use --prepare-only')
+   if (values['skip-notarization'] && (!name.startsWith('mac-') || values.unsigned || values['prepare-only'])) {
+     throw new Error('desktop package: --skip-notarization requires a signed macOS build, without --prepare-only')
+@@ -262,6 +267,7 @@ export function parseDesktopPackageInvocation(
+   return {
+     target: resolveDesktopPackageTarget(name, hostPlatform, hostArch),
+     directory: values.dir,
++    ...(values['defer-host-smoke'] ? { deferHostSmoke: true } : {}),
+     prepareOnly: values['prepare-only'],
+     unsigned: values.unsigned,
+     skipNotarization: values['skip-notarization'],
+@@ -567,7 +573,7 @@ export async function packageTarget(
+   }
+   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime'], electronBuilderEnv)
+   await execute(['run', 'prepare:packages'], targetEnv)
+-  await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime ? ['--defer-runtime-smoke'] : [])], downloadEnv)
++  await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime || invocation.deferHostSmoke ? ['--defer-runtime-smoke'] : [])], downloadEnv)
+   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime', '--dsh'], electronBuilderEnv)
+   if (invocation.prepareOnly) return
+   const buildMacArtifact = (artifact: DesktopPrepackagedArtifact) => execute(
+@@ -606,7 +612,9 @@ export async function packageTarget(
+       await signedStage('artifacts', () => execute(desktopElectronBuilderArguments(target, invocation.directory), electronBuilderEnv))
+     }
+     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',
+-      ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)
++      ...(invocation.unsigned ? ['--unsigned'] : []),
++      ...(invocation.skipNotarization ? ['--skip-notarization'] : []),
++      ...(invocation.deferHostSmoke ? ['--archive-only'] : [])], targetEnv)
+   }
+   if (!invocation.directory && !invocation.unsigned && !invocation.skipNotarization
+     && environment.DSH_DESKTOP_DISTRO_UPDATE_FEED === undefined) {
+diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
+index 3ef47ae4..0c612b85 100644
+--- a/apps/desktop/scripts/smoke-packaged-runtime.ts
++++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
+@@ -7,11 +7,16 @@ import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetB
+ import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
+ import { verifyWindowsCode } from './windows-runtime-signature.mjs'
+ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
++import { verifyRuntimeArchive } from './verify-runtime-archive.ts'
+ import { resolveDesktopPackageTarget } from './package-target.ts'
+ import { desktopProductFilename } from './desktop-distro-config.mjs'
+ 
+ const paths = resolveDesktopTargetBuildPaths()
+-const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false }, 'skip-notarization': { type: 'boolean', default: false } }, allowPositionals: false })
++const { values } = parseArgs({ options: {
++  unsigned: { type: 'boolean', default: false },
++  'skip-notarization': { type: 'boolean', default: false },
++  'archive-only': { type: 'boolean', default: false },
++}, allowPositionals: false })
+ const target = resolveDesktopBuildTarget()
+ const windows = target.startsWith('win-')
+ const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skipNotarization: values['skip-notarization'] }).directory
+@@ -33,5 +38,11 @@ if (windows && join(resources, 'app.asar.unpacked/dsh/node_modules/node-pty/thir
+     await rm(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
+   }
+ } else {
+-  await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)
++  const archive = join(resources, 'app.asar')
++  if (values['archive-only']) {
++    await verifyRuntimeArchive(archive, descriptor)
++    console.log('desktop runtime: archive verified; run Host checks against the installed application')
++  } else {
++    await smokePreparedRuntime(join(archive, 'dsh'), executable, join(resources, 'runtime'), descriptor)
++  }
+ }

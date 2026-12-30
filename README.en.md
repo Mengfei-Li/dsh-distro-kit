@@ -32,6 +32,8 @@ node kit.mjs verify --config examples/acme/distro.json
 
 `verify` inspects an installer from your own build or another trusted source and checks identifiers, configuration, and selected brand assets. Pass the path to `7z.exe` with `--seven-zip` if 7-Zip is installed elsewhere. To inspect an existing test installer from the same configuration, pass `--installer`. Test installation, startup, sign-in, and network behavior before release. The Windows GitHub workflow keeps checksums, notices, and logs.
 
+Open licenses and notices from About or the installation's `LICENSES` folder. For unattended removal on Windows, run the registered `QuietUninstallString`. It waits for cleanup and returns its exit code. Calling the NSIS uninstaller directly with `/S` still uses NSIS's asynchronous self-copy entry point.
+
 ## Use your own brand
 
 ```powershell

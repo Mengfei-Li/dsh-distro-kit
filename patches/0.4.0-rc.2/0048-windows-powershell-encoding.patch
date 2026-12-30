@@ -1,0 +1,208 @@
+From e515b98d4f107fe529af5b0ee7c00752fd054025 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:54:25 +0000
+Subject: [PATCH] kit(windows-powershell-encoding): decode restricted legacy
+ shell output
+
+---
+ packages/shell/pwsh-local/src/index.ts        | 37 +++++++++++++++++--
+ .../shell/pwsh-local/tests/executor.spec.ts   |  7 +++-
+ .../subprocess/subprocess-local/src/output.ts | 15 +++++++-
+ .../subprocess/subprocess-local/src/spawn.ts  |  1 +
+ .../subprocess-local/tests/spawn.spec.ts      | 12 ++++++
+ packages/subprocess/subprocess/src/types.ts   |  2 +
+ 6 files changed, 68 insertions(+), 6 deletions(-)
+
+diff --git a/packages/shell/pwsh-local/src/index.ts b/packages/shell/pwsh-local/src/index.ts
+index 8734b5cb..6bad6dba 100644
+--- a/packages/shell/pwsh-local/src/index.ts
++++ b/packages/shell/pwsh-local/src/index.ts
+@@ -15,7 +15,8 @@ import type { CollectedOutput, ShellExecRequest, ShellExecSpec, ShellExecution,
+ import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+ import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+ /* jscpd:ignore-end */
+-import { resolve as resolvePath } from 'node:path'
++import { execFileSync } from 'node:child_process'
++import { basename, join, resolve as resolvePath } from 'node:path'
+ import { resolvePwshPath } from './resolve.ts'
+ 
+ /* jscpd:ignore-start -- deliberate call-for-call mirror of dsh-bash-local (Agent Note: pwsh-tool-and-executor). */
+@@ -42,6 +43,33 @@ export const ENV_OVERRIDES = {
+ export const ENCODING_PREAMBLE =
+   "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false) }; "
+ 
++const windowsOemEncodings: Readonly<Record<string, string>> = {
++  '866': 'ibm866',
++  '874': 'windows-874',
++  '932': 'shift_jis',
++  '936': 'gbk',
++  '949': 'euc-kr',
++  '950': 'big5',
++}
++let windowsOemEncoding: string | null | undefined
++
++/** Windows PowerShell 5.1 uses the system OEM encoding when there is no console. */
++function legacyOutputEncoding(executable: string): string | undefined {
++  if (process.platform !== 'win32' || !/^powershell(?:\.exe)?$/iu.test(basename(executable))) return undefined
++  if (windowsOemEncoding === undefined) {
++    try {
++      const reg = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
++      const result = execFileSync(reg, ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage', '/v', 'OEMCP'],
++        { encoding: 'utf8', timeout: 1_000, windowsHide: true })
++      const codePage = /\bREG_SZ\s+(\d+)/u.exec(result)?.[1]
++      windowsOemEncoding = codePage === undefined ? null : windowsOemEncodings[codePage] ?? null
++    } catch {
++      windowsOemEncoding = null
++    }
++  }
++  return windowsOemEncoding ?? undefined
++}
++
+ /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
+ const DEFAULT_GRACE_MS = 3_000
+ 
+@@ -206,8 +234,11 @@ export class PwshLocalExecutor extends ShellExecutor {
+     signal: AbortSignal | undefined,
+     argv: readonly string[],
+   ): SubprocessSpawnSpec {
+-    const collect = (maxBytes: number): SubprocessCollect =>
+-      ({ maxBytes, spill: { maxBytes: this.config.maxSpillBytes.get() } })
++    const fallbackEncoding = legacyOutputEncoding(this.program.executable)
++    const collect = (maxBytes: number): SubprocessCollect => ({
++      maxBytes, spill: { maxBytes: this.config.maxSpillBytes.get() },
++      ...(fallbackEncoding === undefined ? {} : { fallbackEncoding }),
++    })
+     return {
+       argv: [...argv],
+       cwd: spec.workdir,
+diff --git a/packages/shell/pwsh-local/tests/executor.spec.ts b/packages/shell/pwsh-local/tests/executor.spec.ts
+index f29de981..1057b651 100644
+--- a/packages/shell/pwsh-local/tests/executor.spec.ts
++++ b/packages/shell/pwsh-local/tests/executor.spec.ts
+@@ -239,7 +239,12 @@ describe('spawn construction (pure, every platform)', () => {
+     const { argv } = subprocess.specs[0]!
+     expect(argv[0]).toBe(ctx.shell.program?.executable)
+     expect(argv.slice(0, 5)).toEqual([expect.any(String), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command'])
+-    expect(argv[5]).toBe(`${ENCODING_PREAMBLE}Write-Output 你好`)
++    expect(argv).toHaveLength(6)
++    expect(argv[5]?.startsWith(ENCODING_PREAMBLE)).toBe(true)
++    const command = argv[5]?.slice(ENCODING_PREAMBLE.length)
++    expect(command).toMatch(process.platform === 'win32'
++      ? /^Set-Location -LiteralPath '[^\r\n]+' -ErrorAction Stop; Write-Output 你好$/u
++      : /^Write-Output 你好$/u)
+     expect(ENCODING_PREAMBLE).toContain('[Console]::OutputEncoding')
+     expect(ENCODING_PREAMBLE).toContain('$OutputEncoding')
+   })
+diff --git a/packages/subprocess/subprocess-local/src/output.ts b/packages/subprocess/subprocess-local/src/output.ts
+index c30097e2..f1e50786 100644
+--- a/packages/subprocess/subprocess-local/src/output.ts
++++ b/packages/subprocess/subprocess-local/src/output.ts
+@@ -1,4 +1,5 @@
+ /** Bounded output tails and private spill files shared by process providers. */
++import { isUtf8 } from 'node:buffer'
+ import { randomBytes } from 'node:crypto'
+ import { closeSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeSync } from 'node:fs'
+ import { join } from 'node:path'
+@@ -120,6 +121,7 @@ export function prepareManagedProcessBinding(
+  * end of command output; the spill file covers the head.
+  */
+ export class OutputCollector {
++  private readonly fallbackDecoder: TextDecoder | undefined
+   private chunks: Buffer[] = []
+   private bytes = 0
+   private dropped = false
+@@ -133,13 +135,16 @@ export class OutputCollector {
+    * @param maxBytes - in-memory tail cap in bytes.
+    * @param label - stream label used in spill file names and failure reports.
+    * @param spill - spill storage; omit for tail-only collection.
++   * @param fallbackEncoding - optional legacy encoding for undecodable UTF-8.
+    */
+   constructor(
+     private readonly maxBytes: number,
+     private readonly label: string,
+     private readonly spill: SpillOptions | undefined,
++    fallbackEncoding?: string,
+   ) {
+     this.spillDisabled = spill === undefined
++    this.fallbackDecoder = fallbackEncoding === undefined ? undefined : new TextDecoder(fallbackEncoding)
+   }
+ 
+   /**
+@@ -257,13 +262,19 @@ export class OutputCollector {
+     const lossy = fromByte < windowStart
+     const slice = lossy ? buffer : buffer.subarray(fromByte - windowStart)
+     return {
+-      text: slice.toString('utf8'),
++      text: this.decode(slice),
+       nextOffset: this.total,
+       lossy,
+       ...this.spillFile !== undefined ? { spillPath: this.spillFile } : {},
+     }
+   }
+ 
++  private decode(bytes: Buffer): string {
++    return this.fallbackDecoder !== undefined && !isUtf8(bytes)
++      ? this.fallbackDecoder.decode(bytes)
++      : bytes.toString('utf8')
++  }
++
+   /**
+    * Copy the retained raw tail with its position in the complete observed stream.
+    * @returns independent tail bytes and the total byte count before truncation.
+@@ -298,7 +309,7 @@ export class OutputCollector {
+   finalize(): CollectedOutput {
+     this.seal()
+     return {
+-      text: Buffer.concat(this.chunks).toString('utf8'),
++      text: this.decode(Buffer.concat(this.chunks)),
+       truncated: this.dropped,
+       ...this.spillFile !== undefined ? { spillPath: this.spillFile } : {},
+     }
+diff --git a/packages/subprocess/subprocess-local/src/spawn.ts b/packages/subprocess/subprocess-local/src/spawn.ts
+index 1b5c078a..d50d25f7 100644
+--- a/packages/subprocess/subprocess-local/src/spawn.ts
++++ b/packages/subprocess/subprocess-local/src/spawn.ts
+@@ -292,6 +292,7 @@ export function bindManagedProcess(
+       mode.maxBytes,
+       label,
+       mode.spill === undefined ? undefined : { maxBytes: mode.spill.maxBytes, dir: spillDir, onFailure: onSpillFailure },
++      mode.fallbackEncoding,
+     )
+     stream.on('data', (chunk: Buffer) => { collector.push(chunk) })
+     return collector
+diff --git a/packages/subprocess/subprocess-local/tests/spawn.spec.ts b/packages/subprocess/subprocess-local/tests/spawn.spec.ts
+index 8095ed52..179cb594 100644
+--- a/packages/subprocess/subprocess-local/tests/spawn.spec.ts
++++ b/packages/subprocess/subprocess-local/tests/spawn.spec.ts
+@@ -562,6 +562,18 @@ describe('output truncation and spill', () => {
+ })
+ 
+ describe('OutputCollector', () => {
++  it('decodes Windows PowerShell legacy bytes without changing valid UTF-8 or byte offsets', () => {
++    const collector = new OutputCollector(64, 'legacy-stderr', undefined, 'gbk')
++    const legacy = Buffer.from('d6d0cec4b4edcef3', 'hex')
++    collector.push(legacy)
++    expect(collector.readFrom(0)).toMatchObject({ text: '中文错误', nextOffset: legacy.length })
++    expect(collector.finalize().text).toBe('中文错误')
++
++    const utf8 = new OutputCollector(64, 'utf8-stderr', undefined, 'gbk')
++    utf8.push(Buffer.from('原生 UTF-8'))
++    expect(utf8.readFrom(0).text).toBe('原生 UTF-8')
++  })
++
+   it('keeps the tail of a single oversized chunk', () => {
+     const collector = new OutputCollector(10, 'test', spillOptions(100).options)
+     collector.push(Buffer.from('0123456789abcdef'))
+diff --git a/packages/subprocess/subprocess/src/types.ts b/packages/subprocess/subprocess/src/types.ts
+index a005330f..542ac7fe 100644
+--- a/packages/subprocess/subprocess/src/types.ts
++++ b/packages/subprocess/subprocess/src/types.ts
+@@ -44,6 +44,8 @@ export type SubprocessStdinMode = 'ignore' | 'pipe' | { readonly data: string }
+ export interface SubprocessCollect {
+   /** In-memory cap in bytes; overflow keeps the TAIL. */
+   maxBytes: number
++  /** Legacy encoding for reads that are not valid UTF-8. Spill files retain original bytes. */
++  fallbackEncoding?: string
+   /** Full-stream spill file; absent disables spilling entirely. */
+   spill?: {
+     /** Whole-stream byte cap; a larger stream discards its now-incomplete spill. */

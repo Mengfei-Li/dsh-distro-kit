@@ -104,7 +104,12 @@ function main() {
     for (const [index, line] of source.split('\n').entries()) {
       const problem = reason => add(file + ':' + (index + 1), reason)
       if (hasPrivateLiteral(line) || (forbidden.length > 0 && hasPrivateLiteral(decodeEscapes(line)))) problem('private literal')
-      for (const [reason, pattern] of signals) if (pattern.test(line)) problem(reason)
+      // Recognize a quoted Windows system-root fallback as an OS path. A
+      // descendant path or any other machine path on the line stays visible.
+      const machinePaths = line.replace(/(['"])C:\\{1,2}Windows\1/giu, '$1$1')
+      for (const [reason, pattern] of signals) {
+        if (pattern.test(reason === 'machine path' ? machinePaths : line)) problem(reason)
+      }
       if (officialSnapshot) continue
       for (const [address] of line.matchAll(/(?<![\w/])[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/giu)) {
         if (address !== 'noreply@example.com') problem('email address')

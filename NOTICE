@@ -7,7 +7,7 @@ Source: https://github.com/deepseek-ai/deepseek-harness
 Its MIT license is included in LICENSES/DeepSeek-Harness-MIT.txt.
 Upstream code remains subject to its own copyright and license notices.
 The upstream third-party notices for dsh-v0.4.0-rc.2 are copied verbatim
-in LICENSES/DSH-THIRD-PARTY-NOTICES.md. For its relative references, see
+in LICENSES/THIRD_PARTY_NOTICES.md. For its relative references, see
 https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.2
 Downstream distributors must carry the notices and applicable dependency
 licenses with the installer and check any source and redistribution

@@ -3,6 +3,7 @@
   "$comment": "Acme is a fictional example. Replace these names and graphics before publishing.",
   "appId": "org.example.acme.desktop",
   "dataName": "acme-desktop",
+  "workspaceDirectoryName": "acme-desktop",
   "cliName": "acme",
   "productName": "Acme Desktop",
   "productVersion": "2.0.0",

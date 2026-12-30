@@ -1,0 +1,41 @@
+From a9033973958691613d9de62a3b0c35489d680342 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:07 +0000
+Subject: [PATCH] kit(bundled-skill-selection): allow distributions to suppress
+ bundled skill discovery
+
+---
+ packages/skill/skill-filesystem/src/index.ts | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/packages/skill/skill-filesystem/src/index.ts b/packages/skill/skill-filesystem/src/index.ts
+index 8311da1f..3a2f76cc 100644
+--- a/packages/skill/skill-filesystem/src/index.ts
++++ b/packages/skill/skill-filesystem/src/index.ts
+@@ -92,6 +92,8 @@ export interface Config {
+   watchFollowSymlinks?: boolean
+   /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
+   bundledSkillDir?: string
++  /** Discover skills in the shipped bundle, independently of project and user roots. */
++  includeBundledSkills?: boolean
+ }
+ 
+ export const Config: Schema<Config> = z.object({
+@@ -107,6 +109,7 @@ export const Config: Schema<Config> = z.object({
+   watchMaxProjects: z.number().default(DEFAULT_WATCH_MAX_PROJECTS),
+   watchFollowSymlinks: z.boolean().default(true),
+   bundledSkillDir: z.string(),
++  includeBundledSkills: z.boolean().default(true),
+ })
+ 
+ interface SkillRoot {
+@@ -197,7 +200,8 @@ export class FileSystemSkillProvider implements SkillProvider {
+     // re-discover the app's bundled skills under its own provider name.
+     const bundledSkillDir = config.bundledSkillDir
+       ?? (this.includeDefaultRoots ? process.env.DSH_BUNDLED_SKILL_DIR : undefined)
+-    this.bundledSkillDir = bundledSkillDir === undefined ? undefined : resolve(bundledSkillDir)
++    this.bundledSkillDir = config.includeBundledSkills === false || bundledSkillDir === undefined
++      ? undefined : resolve(bundledSkillDir)
+     ctx.inject(['execHosts'], (scope) => {
+       this.execHostFiles = {
+         execHosts: scope.execHosts,

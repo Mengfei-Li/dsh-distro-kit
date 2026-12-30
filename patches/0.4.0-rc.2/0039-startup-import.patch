@@ -1,0 +1,104 @@
+From 9f37a9debdf74fe20584fd9351372fc3223a41e7 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:40:20 +0000
+Subject: [PATCH] kit(startup-import): support retryable startup imports
+
+---
+ apps/desktop/src/first-start-import.ts | 39 ++++++++++++++++++++++++++
+ apps/desktop/src/main.ts               | 26 +++++++++++------
+ 2 files changed, 57 insertions(+), 8 deletions(-)
+
+diff --git a/apps/desktop/src/first-start-import.ts b/apps/desktop/src/first-start-import.ts
+index 26c73e4f..4019b9ce 100644
+--- a/apps/desktop/src/first-start-import.ts
++++ b/apps/desktop/src/first-start-import.ts
+@@ -8,6 +8,45 @@ export interface DesktopImportConfig {
+   options?: Record<string, unknown>
+ }
+ 
++interface StartupImportNotice {
++  message?: string
++  detail?: string
++}
++
++/**
++ * A repeatable module owns staging, collision checks and any success receipt.
++ * The desktop owns the instance lock and displays the module's failure reason.
++ */
++export async function runStartupImport(
++  config: DesktopImportConfig,
++  module: string,
++  destination: string,
++  userData: string,
++  locale: string,
++  retry: (notice: StartupImportNotice) => Promise<boolean>,
++): Promise<void> {
++  if (config.options?.retryOnStartup !== true) {
++    if (await runFirstStartImport(config, module, destination, userData) === 'failed') void retry({}).catch(() => {})
++    return
++  }
++  for (;;) {
++    const notice: StartupImportNotice = {}
++    try {
++      const { importOnStartup } = await import(pathToFileURL(module).href)
++      if (typeof importOnStartup !== 'function') throw new Error('Missing importOnStartup export')
++      const result = await importOnStartup({
++        importFrom: importSource(config.source), destination, options: config.options, locale,
++      })
++      if (result?.status === 'imported' || result?.status === 'skipped' || result?.status === 'disabled') return
++      if (typeof result?.message === 'string') notice.message = result.message
++      if (typeof result?.detail === 'string') notice.detail = result.detail
++    } catch (error) {
++      console.warn('Startup import failed.', error)
++    }
++    if (!(await retry(notice))) return
++  }
++}
++
+ function missing(error: unknown): boolean {
+   return (error as NodeJS.ErrnoException).code === 'ENOENT'
+ }
+diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
+index c54cb783..545ff20e 100644
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -32,7 +32,7 @@ import {
+ } from 'electron'
+ import { resolveDesktopPaths } from './paths.ts'
+ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+-import { runFirstStartImport, type DesktopImportConfig } from './first-start-import.ts'
++import { runStartupImport, type DesktopImportConfig } from './first-start-import.ts'
+ import { DesktopProjectManager } from './project-manager.ts'
+ import { createDesktopSharedTextures } from './shared-texture/main.ts'
+ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
+@@ -465,13 +465,23 @@ async function main(): Promise<void> {
+   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
+   const resources = runtimeResources()
+   if (distro.dshDesktopFirstStartImport !== undefined) {
+-    const result = await runFirstStartImport(distro.dshDesktopFirstStartImport,
+-      join(process.resourcesPath, 'desktop-import.mjs'), resolveDshHome(), app.getPath('userData'))
+-    if (result === 'failed') {
+-      const messages = currentDesktopLocale().messages
+-      void dialog.showMessageBox({ type: 'warning', title: messages.aboutProduct,
+-        message: messages.firstStartImportFailed }).catch(() => {})
+-    }
++    const config = distro.dshDesktopFirstStartImport
++    const { id, messages } = currentDesktopLocale()
++    const zh = /^zh(?:-|$)/iu.test(id)
++    await runStartupImport(config, join(process.resourcesPath, 'desktop-import.mjs'),
++      resolveDshHome(), app.getPath('userData'), id, async ({ message, detail }) => {
++        const retryable = config.options?.retryOnStartup === true
++        const result = await dialog.showMessageBox({
++          type: 'warning', title: messages.aboutProduct,
++          message: message ?? messages.firstStartImportFailed,
++          ...(detail === undefined ? {} : { detail }),
++          ...(retryable ? {
++            buttons: zh ? ['重试', '先不导入'] : ['Retry', 'Skip for now'],
++            defaultId: 0, cancelId: 1,
++          } : {}),
++        }).catch(() => undefined)
++        return retryable && result?.response === 0
++      })
+   }
+   const paths = resolveDesktopPaths()
+   const development = !app.isPackaged

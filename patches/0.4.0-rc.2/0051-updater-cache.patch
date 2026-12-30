@@ -1,0 +1,93 @@
+From 2d3518543924e37785ea295e1dbdf50d88f4398b Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 00:14:39 +0000
+Subject: [PATCH] kit(updater-cache): skip the installer backup when updates
+ are disabled
+
+---
+ apps/desktop/installer/uninstall.nsh          | 20 +++++++++++++++++--
+ apps/desktop/scripts/installer.nsh            |  1 +
+ .../scripts/windows-directory-installer.mjs   | 20 +++++++++++++++++++
+ 3 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/apps/desktop/installer/uninstall.nsh b/apps/desktop/installer/uninstall.nsh
+index b5792a77..154a8624 100644
+--- a/apps/desktop/installer/uninstall.nsh
++++ b/apps/desktop/installer/uninstall.nsh
+@@ -152,8 +152,24 @@ Function un.CleanData
+     System::Call '$PLUGINSDIR\window-frame.dll::UninstallRemoveEmptyParents(w "$UnTarget", w "$APPDATA") ?c'
+   !endif
+   !endif
+-  StrCpy $UnTarget "$LOCALAPPDATA\${DSH_UPDATER_CACHE_NAME}"
+-  Call un.RemoveData
++  !ifndef DSH_NO_UPDATER_CACHE
++    StrCpy $UnTarget "$LOCALAPPDATA\${DSH_UPDATER_CACHE_NAME}"
++    Call un.RemoveData
++  !endif
++FunctionEnd
++
++Function un.CleanDisabledUpdaterCache
++  !ifdef DSH_NO_UPDATER_CACHE
++    ${IfNot} ${isUpdated}
++    ${AndIf} $UnDirectoryOnly != 1
++      SetShellVarContext current
++      StrCpy $UnTarget "$LOCALAPPDATA\${DSH_UPDATER_CACHE_NAME}"
++      Call un.RemoveData
++      ${If} $installMode == "all"
++        SetShellVarContext all
++      ${EndIf}
++    ${EndIf}
++  !endif
+ FunctionEnd
+ 
+ ; Upgrade replacement retains integrations; KEEP_APP_DATA controls only user data.
+diff --git a/apps/desktop/scripts/installer.nsh b/apps/desktop/scripts/installer.nsh
+index 0a22df9a..5088c9c9 100644
+--- a/apps/desktop/scripts/installer.nsh
++++ b/apps/desktop/scripts/installer.nsh
+@@ -104,6 +104,7 @@ ManifestDPIAware true
+ 
+ !macro customUnInstall
+   Call un.BeginCleanup
++  Call un.CleanDisabledUpdaterCache
+   Call un.CleanRegistration
+   Call un.CleanData
+ !macroend
+diff --git a/apps/desktop/scripts/windows-directory-installer.mjs b/apps/desktop/scripts/windows-directory-installer.mjs
+index ef8c1d42..e7938b49 100644
+--- a/apps/desktop/scripts/windows-directory-installer.mjs
++++ b/apps/desktop/scripts/windows-directory-installer.mjs
+@@ -63,6 +63,18 @@ export function directoryInstallUtil(source) {
+     '    # /KEEP_APP_DATA retains data during relocation; old path registrations must be removed.\n    ${if} $installationDir == $INSTDIR\n      StrCpy $0 "$0 --updated"\n    ${endif}')
+ }
+ 
++/** Keep upstream cache behavior when an updater feed is configured. */
++export function directoryInstallerHelpers(source) {
++  let result = source.replaceAll('\r\n', '\n')
++  for (const line of [
++    '!insertmacro moveFile "$packageFile" "$LOCALAPPDATA\\${APP_PACKAGE_STORE_FILE}"',
++    '!insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
++  ]) {
++    result = replaceOnce(result, line, `!ifndef DSH_NO_UPDATER_CACHE\n${line}\n!endif`)
++  }
++  return result
++}
++
+ /** Install the build-only NSIS adapter without replacing electron-builder's signed bootstrap path. */
+ export function installWindowsDirectoryInstaller() {
+   // The package entry initializes the platform classes before their mutually dependent leaves.
+@@ -83,6 +95,14 @@ export function installWindowsDirectoryInstaller() {
+     await copyFile(sourceTool, tool)
+     await this.packager.signIf(tool)
+     let adapted = replaceOnce(source, '!include "installSection.nsh"', `!include "${section}"`)
++    if (this.packager.config.extraMetadata?.dshDesktopUpdateFeedDisabled) {
++      adapted = '!define DSH_NO_UPDATER_CACHE\n' + adapted
++    }
++    const installerInclude = join(directory, 'installer-helpers.nsh')
++    const helpers = await readFile(join(templates, 'include', 'installer.nsh'), 'utf8')
++    await writeFile(installerInclude, directoryInstallerHelpers(helpers))
++    await writeFile(section, replaceOnce(await readFile(section, 'utf8'),
++      '!include installer.nsh', `!include "${installerInclude}"`))
+     for (const helper of ['allowOnlyOneInstallerInstance.nsh', 'installUtil.nsh']) {
+       const path = join(directory, helper)
+       const original = await readFile(join(templates, 'include', helper), 'utf8')

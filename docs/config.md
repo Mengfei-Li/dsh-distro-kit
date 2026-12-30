@@ -25,6 +25,8 @@
 | `updateFeed` | `off`、`official`，或 `{"baseUrl":"https://updates.example.org/acme/","channel":"stable"}`。也支持 `nightly`。自定义源在基础路径后加 `win-x64/`。 |
 | `mandatoryUpdatePolicy` | `off`、`official` 或带 `origin` 和可选 `allowedPageOrigins` 的对象。`origin` 是 HTTPS 源的协议和域名，允许页同样填 HTTPS origin。 |
 | `unsignedLabel` | 未签名版的界面后缀。空字符串隐藏该文字，文件仍未签名。 |
+| `hidePreviewBadge` | 设为 `true` 时隐藏桌面客户端的预览徽标。省略时沿用上游展示。 |
+| `workspaceDirectoryName` | 「文档」里默认工作区的上级文件夹名。用小写字母、数字、短横线或下划线。省略时沿用上游的文件夹名。 |
 | `preinstalledBundles` | 暂存目录清单，如 `[{"name":"@example/login","tarballs":"bundles"}]`。包须包含 `dsh.bundle.patch`。 |
 
 建议发行时显式填写 `updateFeed` 和 `mandatoryUpdatePolicy`。启用自身发行身份后，省略或 `null` 会走补丁的关闭分支。设置为 `official` 会保留底座的 unsigned 预设行为，取决于上游当版设置。
@@ -33,7 +35,7 @@
 
 ## 发行和安装
 
-`productVersion` 出现在安装包文件名、Windows 文件版本、「应用和功能」和「关于」中。「关于」同时显示 DSH 底座版本，插件兼容检查与数据迁移继续使用底座版本。覆盖安装时提高 `productVersion`，保持 `appId`、`dataName` 和 `productName` 稳定。
+`productVersion` 出现在安装包文件名、Windows 文件版本、「应用和功能」和「关于」中，桌面设置也会显示该版本。「关于」同时显示 DSH 底座版本，插件兼容检查与数据迁移继续使用底座版本。覆盖安装时提高 `productVersion`，保持 `appId`、`dataName` 和 `productName` 稳定。将 `updateFeed` 显式设为 `off` 时，桌面设置隐藏更新渠道。
 
 Windows 安装默认只为当前用户注册，可用 `/S` 静默安装，`/D=` 作为最后一个参数可指定目录。卸载支持 `/S`，默认保留用户资料，并核对快捷方式所指向的安装，再移除自己的快捷方式。
 
@@ -43,7 +45,9 @@ Windows 安装默认只为当前用户注册，可用 `/S` 静默安装，`/D=` 
 
 模块默认导出一个异步函数，接收 `{ importFrom, destination, options, loadYaml }`。`importFrom` 是已展开的旧目录，`destination` 是尚未创建的临时目录，`options` 来自配置，`loadYaml` 用于读取旧 YAML。只读旧目录，把待导入的数据写入 `destination`。模块成功后，桌面会将临时目录移动到正式目录，再交给 DSH 继续迁移。
 
-目标资料已存在或找不到旧目录时会跳过。模块抛错时会提示用户，应用仍启动。每套 Electron 用户资料记录一次尝试。发行方应使用独立的 `appId` 和 `dataName`；可从 [`examples/acme/import-example.mjs`](../examples/acme/import-example.mjs) 开始。
+默认在目标资料已存在或找不到旧目录时跳过。模块抛错时会提示用户，应用仍可启动。每套 Electron 用户资料记录一次尝试。发行方应使用独立的 `appId` 和 `dataName`，可从 [`examples/acme/import-example.mjs`](../examples/acme/import-example.mjs) 开始。
+
+若要在以后启动时继续导入，设置 `options.retryOnStartup: true`。此时桌面每次启动都调用模块的具名导出 `importOnStartup({ importFrom, destination, options, locale })`。模块接收正式目标路径，自行负责暂存、查重与恢复。模块返回 `{ status: 'imported' | 'skipped' | 'disabled' }` 时进入应用。失败时可返回 `message` 和 `detail`，供原生对话框显示并让用户选择重试或跳过。
 
 ## 图标和安装图片
 

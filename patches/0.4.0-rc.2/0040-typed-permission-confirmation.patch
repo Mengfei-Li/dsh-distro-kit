@@ -1,0 +1,138 @@
+From efdc65876a7ceca66496ddb2110b992c6fb1d251 Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Tue, 29 Dec 2026 22:41:05 +0000
+Subject: [PATCH] kit(typed-permission-confirmation): confirm permission
+ changes typed as slash commands
+
+---
+ packages/client/commands/src/types.ts         |  2 ++
+ .../client/ui-commands/src/client/popup.ts    | 11 ++++++--
+ .../client/ui-commands/src/client/service.ts  | 28 +++++++++++++------
+ .../ui-permission-presets/src/client/index.ts |  2 ++
+ 4 files changed, 31 insertions(+), 12 deletions(-)
+
+diff --git a/packages/client/commands/src/types.ts b/packages/client/commands/src/types.ts
+index 833c1ab8..134012dd 100644
+--- a/packages/client/commands/src/types.ts
++++ b/packages/client/commands/src/types.ts
+@@ -55,6 +55,8 @@ export interface PopupSearchLabels {
+  */
+ export interface PopupSelectSpec {
+   readonly kind: 'popupSelect'
++  /** Return the confirmation option ID for a typed argument that must not execute directly. */
++  confirmationArgument?(argument: string): string | undefined
+   /**
+    * Supply localized search copy for this opening; omitted uses the shell's generic copy.
+    * @returns search placeholder and empty-state labels.
+diff --git a/packages/client/ui-commands/src/client/popup.ts b/packages/client/ui-commands/src/client/popup.ts
+index 8dc5a294..818a1017 100644
+--- a/packages/client/ui-commands/src/client/popup.ts
++++ b/packages/client/ui-commands/src/client/popup.ts
+@@ -115,6 +115,7 @@ interface OpenBinding<TCtx> {
+   readonly spec: PopupSpec<TCtx>
+   readonly context: TCtx
+   readonly segment: TokenSegment
++  readonly confirmation?: string
+   readonly abort: AbortController
+ }
+ 
+@@ -148,10 +149,12 @@ export class PopupSelectController<TCtx = unknown> {
+    * @param context - open-time context snapshot, handed verbatim to options/onSelect.
+    * @param segment - open-time token segment snapshot for post-select consumption.
+    */
+-  open(command: string, spec: PopupSpec<TCtx>, context: TCtx, segment: TokenSegment): void {
++  open(command: string, spec: PopupSpec<TCtx>, context: TCtx, segment: TokenSegment, confirmation?: string): void {
+     const searchLabels = spec.searchLabels?.() ?? null
+     this.binding?.abort.abort()
+-    const binding: OpenBinding<TCtx> = { command, spec, context, segment, abort: new AbortController() }
++    const binding: OpenBinding<TCtx> = { command, spec, context, segment, abort: new AbortController(),
++      ...(confirmation === undefined ? {} : { confirmation }),
++    }
+     this.binding = binding
+     this.state.set({ ...CLOSED, open: true, command, searchLabels })
+     this.load(binding)
+@@ -163,7 +166,9 @@ export class PopupSelectController<TCtx = unknown> {
+       (options) => {
+         if (this.binding !== binding) return
+         const current = this.state.getSnapshot()
+-        this.state.set({ ...current, status: 'ready', options, active: currentIndex(options, current.search), error: null })
++        const option = options.find(row => row.id === binding.confirmation && row.confirmation !== undefined)
++        this.state.set({ ...current, status: 'ready', options, active: currentIndex(options, current.search),
++          error: null, confirming: option ?? null, acknowledged: false })
+       },
+       (error: unknown) => {
+         if (this.binding !== binding) return
+diff --git a/packages/client/ui-commands/src/client/service.ts b/packages/client/ui-commands/src/client/service.ts
+index 4d621fa5..d88f2d1a 100644
+--- a/packages/client/ui-commands/src/client/service.ts
++++ b/packages/client/ui-commands/src/client/service.ts
+@@ -225,6 +225,8 @@ export class CommandUiRuntime extends CommandUi {
+     if (this.contributions.has(token.slice(1))) return undefined
+     const desc = this.directory.resolve(session.sessionId, token.slice(1))
+     if (desc === undefined || desc.input === undefined) return undefined
++    const decorated = this.decorations.get(desc.name)?.ui
++    if (decorated?.kind === 'popupSelect' && decorated.confirmationArgument !== undefined) return undefined
+     return this.leadingClaim(desc, session, token.slice(1))
+   }
+ 
+@@ -261,15 +263,22 @@ export class CommandUiRuntime extends CommandUi {
+     if (desc === undefined) return undefined
+     const name = desc.name
+     const canonical = `/${name}${trimmed.slice(token.length)}`
+-    // Bare enter on a decorated host command opens its popup; an argued line
+-    // never consults the decoration (the claim/detached paths below own it).
+-    if (bare) {
+-      const decoration = this.decorations.get(name)
+-      if (decoration !== undefined && decoration.available(session)) {
+-        if (envelope.attachments > 0 && decoration.ui.kind !== 'action') refuseAttachments()
+-        this.invoke(name, decoration.ui, session, { via: 'enter', token })
+-        return 'handled'
++    const decoration = this.decorations.get(name)
++    const ui = decoration?.ui
++    const confirmation = !bare && ui?.kind === 'popupSelect'
++      ? ui.confirmationArgument?.(trimmed.slice(token.length).trim())
++      : undefined
++    if (confirmation !== undefined) {
++      if (envelope.attachments > 0) refuseAttachments()
++      if (decoration?.available(session) && ui?.kind === 'popupSelect') {
++        this.invoke(name, ui, session, { via: 'enter', token: trimmed }, confirmation)
+       }
++      return 'handled'
++    }
++    if (bare && decoration !== undefined && decoration.available(session)) {
++      if (envelope.attachments > 0 && decoration.ui.kind !== 'action') refuseAttachments()
++      this.invoke(name, decoration.ui, session, { via: 'enter', token })
++      return 'handled'
+     }
+     if (desc.input !== undefined) {
+       if (envelope.attachments > 0 && desc.input.attachments !== true) refuseAttachments()
+@@ -291,6 +300,7 @@ export class CommandUiRuntime extends CommandUi {
+     ui: CommandContribution['ui'],
+     session: ClientSessionContext,
+     segment: TokenSegment,
++    confirmation?: string,
+   ): void {
+     if (ui.kind === 'action') {
+       this.consumeVia(session.sessionId, segment)
+@@ -299,7 +309,7 @@ export class CommandUiRuntime extends CommandUi {
+     }
+     const actx = this.scopeFor(session.sessionId)
+     if (actx === undefined) return
+-    this.popupFor(actx).open(name, ui, session, segment)
++    this.popupFor(actx).open(name, ui, session, segment, confirmation)
+   }
+ 
+   /**
+diff --git a/packages/client/ui-permission-presets/src/client/index.ts b/packages/client/ui-permission-presets/src/client/index.ts
+index e2cf7157..5f26f6f1 100644
+--- a/packages/client/ui-permission-presets/src/client/index.ts
++++ b/packages/client/ui-permission-presets/src/client/index.ts
+@@ -180,6 +180,8 @@ export function apply(ctx: ClientContext): void {
+     available: session => selectionOf(sessionFor(session)) !== undefined,
+     ui: {
+       kind: 'popupSelect',
++      confirmationArgument: argument =>
++        argument === FULL_ACCESS_PRESET || argument === AUTO_REVIEW_PRESET ? argument : undefined,
+       options: async (session) => {
+         const selection = selectionOf(sessionFor(session))
+         if (selection === undefined) throw new Error('permission presets are not available on this host')

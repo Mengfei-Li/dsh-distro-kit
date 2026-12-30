@@ -159,7 +159,7 @@ test('installer collection keeps the notice paths and checksum together', async 
   const build = JSON.parse(readFileSync(join(dir, 'build.json'), 'utf8'))
   assert.equal(readFileSync(published, 'utf8'), 'fixture')
   assert.equal(readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8'), build.sha256 + '  ' + build.installer + '\n')
-  for (const name of ['Apache-2.0.txt', 'DeepSeek-Harness-MIT.txt', 'DSH-THIRD-PARTY-NOTICES.md']) {
+  for (const name of ['Apache-2.0.txt', 'DeepSeek-Harness-MIT.txt', 'THIRD_PARTY_NOTICES.md']) {
     assert.ok(readFileSync(join(dir, 'NOTICE'), 'utf8').includes('LICENSES/' + name))
     assert.ok(readFileSync(join(dir, 'LICENSES', name), 'utf8').length)
   }
