@@ -1,0 +1,26 @@
+From 5fa9a16cf95494bf4d6d5b0f7d7e0a3901c36aee Mon Sep 17 00:00:00 2001
+From: dsh-distro-kit contributors <noreply@example.com>
+Date: Wed, 30 Dec 2026 02:14:05 +0000
+Subject: [PATCH] kit(packaged-text): accept upstream wheels on hosted runners
+
+GitHub-hosted runners use the same public account that built the numpy and pandas wheels, so its home directory is not a private build path there.
+---
+ apps/desktop/scripts/verify-packaged-text.mjs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/apps/desktop/scripts/verify-packaged-text.mjs b/apps/desktop/scripts/verify-packaged-text.mjs
+index 74791702..c319b228 100644
+--- a/apps/desktop/scripts/verify-packaged-text.mjs
++++ b/apps/desktop/scripts/verify-packaged-text.mjs
+@@ -20,8 +20,10 @@ function textEncoding(bytes) {
+ 
+ /** Inspect shipped text and local bundle tarballs before creating a distributable installer. */
+ export async function verifyPackagedText(appRoot, resources, env = process.env) {
++  // GitHub-hosted runners share one public account. The numpy and pandas wheels were built there and name its home.
++  const account = env.RUNNER_ENVIRONMENT === 'github-hosted' ? [] : [homedir(), tmpdir()]
+   const roots = [
+-    resolve(import.meta.dirname, '../../..'), homedir(), tmpdir(),
++    resolve(import.meta.dirname, '../../..'), ...account,
+     env.DSH_DESKTOP_PACKAGE_CACHE_DIR, env.DSH_DISTRO_KIT_ROOT,
+     ...(env.DSH_DISTRO_BUILD_PATH_ROOTS?.split(delimiter) ?? []),
+   ].filter(path => path && isAbsolute(path))

@@ -849,7 +849,20 @@
         "packages/sandbox/sandbox-windows-acl/tests/acl-failure-paths.spec.ts"
       ],
       "remove_when": "Upstream packaging provides the equivalent behavior."
+    },
+    {
+      "order": 55,
+      "id": "packaged-text",
+      "file": "0055-packaged-text.patch",
+      "sha": "5fa9a16cf95494bf4d6d5b0f7d7e0a3901c36aee",
+      "files_changed": 1,
+      "insertions": 3,
+      "deletions": 1,
+      "touches": [
+        "apps/desktop/scripts/verify-packaged-text.mjs"
+      ],
+      "remove_when": "Upstream packaging provides the equivalent behavior."
     }
   ],
-  "source_tree": "fa874a191b33e4c48c442b380ec8cf590bc49998"
+  "source_tree": "5e18244e3301da2b33374129cdb8f3c3afc4087b"
 }
